@@ -26,9 +26,9 @@ git config --global user.name "El Teu Nom"
 
 ## Estructura del projecte:
 - `data/`: Conté els arxius `.csv` originals. **No modificar-los.**
-- `scripts/`: Codi en R numerado por ordre d'execució.
-- `output/`: Gràficos, taules i resultats generats.
-- `Analisi_Multivariant_2026.Rproj`: Arxiu de projecte (obrir sempre aquest).
+- `scripts/`: Codi en R (es pot numerar per ordre d'execució)
+- `output/`: Gràfics, taules i resultats generats.
+- `MEMDA_Grup2.Rproj`: Arxiu de projecte (obrir sempre aquest).
 
 ##  Flux de Treball (Molt Important)
 
