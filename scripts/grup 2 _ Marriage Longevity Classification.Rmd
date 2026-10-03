@@ -1,0 +1,542 @@
+---
+title: "grup 2 _ Marriage Longevity Classification"
+output: html_document
+date: "2026-09-29"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+## 1. DESCRIPCIÓN DE LA BASE DE DATOS
+
+```{r}
+library(readr)
+test <- read_csv("test.csv")
+train <- read_csv("train.csv")
+
+total <- rbind(test,train[,-23])
+
+origen_data <- c(rep("test", 9001), rep("train", 35999))
+
+total$origen <- origen_data
+```
+
+```{r}
+library(tidyverse)
+clases <- sapply(total, class)
+varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
+varCat <- names(clases)[which(clases %in% c("character", "factor"))]
+```
+
+## 2. ANÁLISIS EXPLORATORIO DE LOS DATOS
+
+### 2.1 Análisis exploratorio de una variable
+
+### 2.1.1 NUMÉRICO
+
+#### 2.1.1.1 DESCRIPTIVO
+
+```{r}
+library(psych)
+psych::describe(total[, varNum])
+```
+
+
+#### 2.1.1.2 GRÁFICOS {.tabset}
+
+##### base
+
+```{r}
+par(mfrow = c(2, 2))
+for (var in varNum) {
+  x <- as.numeric(total[[var]])
+  hist(x, main = paste0("Histograma variable ", var))
+  boxplot(x, main = paste0("Boxplot variable ", var))
+}
+```
+
+##### ggplot2
+```{r}
+library(ggplot2)
+library(patchwork)
+
+for (var in varNum) {
+  
+  mean_val <- mean(total[[var]], na.rm = TRUE)
+  
+  histo <- ggplot(total, aes(x = .data[[var]])) + 
+    geom_histogram(aes(y = after_stat(density)), colour = "black", fill = "white", bins = 30, na.rm = TRUE) +
+    geom_density(alpha = .2, fill = "#FF6666", na.rm = TRUE) +
+    geom_vline(xintercept = mean_val, color = "blue", linetype = "dashed", linewidth = 1) +
+    ggtitle(paste("Histograma de", var)) +
+    theme_minimal()
+  
+  boxp <- ggplot(total, aes(y = .data[[var]])) + 
+    geom_boxplot(outlier.colour = "red", outlier.shape = 8,
+                 outlier.size = 1, na.rm = TRUE) +
+    ggtitle(paste("Boxplot de", var)) +
+    theme_minimal()
+
+  p_var <- histo + boxp + plot_layout(ncol = 2)
+  print(p_var)
+}
+```
+
+- Observamos que diversas variables son asimétricas (age_at_marriage, age_gap_years, shared_activites_week, years_married) mientras que hay otras que parecen seguir una distribución gaussiana (financial_stress, criticism, repair_attempt_succes). Lo tendremos en cuenta en la imputación de missings.
+
+- En los boxplots, también observamos que hay indicios de outliers. Los analizaremos y tomaremos una solución para evitar que empeoren el modelo.
+
+### 2.1.2 CATEGÓRICAS
+
+#### 2.1.2.1 DESCRIPTIVO
+
+```{r}
+for (var in varCat) {
+  tablaAbs <- data.frame(table(total[[var]], useNA = "ifany"))
+  tablaFreq <- data.frame(table(total[[var]], useNA = "ifany") / sum(table(total[[var]], useNA = "ifany")))
+  
+  m <- match(tablaAbs$Var1, tablaFreq$Var1)
+  tablaAbs[, "FreqRel"] <- tablaFreq[m, "Freq"]
+  colnames(tablaAbs) <- c("Categoria", "FreqAbs", "FreqRel")
+  
+  levels(tablaAbs$Categoria)[is.na(levels(tablaAbs$Categoria))] <- "<NA>"
+  
+  cat("===============", var, "===================================\n")
+  print(tablaAbs)
+  cat("==================================================\n")
+}
+```
+
+#### 2.1.2.2 GRÁFICOS {.tabset}
+
+##### base
+```{r}
+par(mfrow = c(3, 2))  
+for (var in varCat) {
+  barplot(table(total[, var]))
+}
+```
+
+##### ggplot2
+```{r}
+library(ggplot2)
+library(gridExtra)
+
+plots <- list()  # lista vacía
+i <- 1           # índice
+
+for (var in varCat) {
+  tab <- table(total[[var]], useNA = "ifany")
+  tabla <- data.frame(tab / sum(tab))
+  names(tabla) <- c("Var1", "Freq")
+  
+  tabla$Var1 <- as.character(tabla$Var1)
+  tabla$Var1[is.na(tabla$Var1)] <- "<NA>"
+  tabla$Var1 <- factor(tabla$Var1)
+  
+  p <- ggplot(data = tabla, aes(x = Var1, y = Freq)) +
+        geom_bar(stat = "identity", fill = "steelblue") +
+        geom_text(aes(label = paste0(round(Freq * 100, 2), "%")),
+                  vjust = -0.5, color = "black", size = 3.5) +  # vjust negatiu per posar el text a dalt
+        scale_y_continuous(limits = c(0, max(tabla$Freq) * 1.15)) +  # espai per al text
+        theme_minimal() +
+        labs(title = paste("Distribución de", var), x = var, y = "Proporción")
+  
+  plots[[i]] <- p
+  i <- i + 1
+}
+
+# Mostrar tots els gràfics en un grid amb 2 columnes
+grid.arrange(grobs = plots, ncol = 2)
+```
+- Las variables ID i origen ayudan en la identificación de una pareja concreta y la procedencia en el dataset. En el modelo no tendrán lugar, no seran predictoras, ya que no son informatives, son puramente de control.
+
+
+## 2.2 ANÁLISIS BIVARIANTE
+
+### 2.2.1 Numerical vs. numerical
+
+#### 2.2.1.1 DESCRIPTIVO
+
+```{r}
+cor(total[, varNum], use = "pairwise.complete.obs")
+```
+
+#### 2.2.1.2 GRÁFICOS {.tabset}
+
+##### base
+```{r}
+library(PerformanceAnalytics)
+chart.Correlation(as.matrix(total[, varNum]),histogram = TRUE,pch=12)
+```
+
+##### ggplot2
+```{r}
+library(ggcorrplot)
+corr <- round(cor(total[, varNum], use = "pairwise.complete.obs"), 1)
+ggcorrplot(corr, lab = T)
+```
+O- bservamos correlaciones débiles entre los predictores numéricos, situándose en su mayoría en el rango de -0.4 a 0.2. Por tanto, descartamos problemas de multicolinealidad severa y no será necesario eliminar variables por alta redundancia lineal en esta fase.
+
+### 2.2.2 Numerical vs. categorical
+
+#### 2.2.2.1 DESCRIPTIVO
+
+```{r}
+varCat2 <- varCat[-c(1, 9)]
+for (varN in varNum) {
+  for (varC in varCat2) {
+  valid_idx <- !is.na(total[[varN]]) & !is.na(total[[varC]])
+  print(psych::describeBy(total[valid_idx, varN], group = total[valid_idx, varC])) 
+  }
+}
+```
+
+#### 2.2.2.2 GRÁFICOS
+
+```{r}
+library(ggplot2)
+library(gridExtra)
+
+plots <- list()
+i <- 1
+
+for (varC in varCat2) {
+  for (varN in varNum) {
+    
+    total_sub <- total[!is.na(total[[varN]]) & !is.na(total[[varC]]), ]
+    
+    grafico <- ggplot(total_sub, aes(x = .data[[varN]], fill = as.factor(.data[[varC]]))) + 
+      geom_histogram(colour = "black",
+                     lwd = 0.75,
+                     linetype = 1,
+                     position = "identity",
+                     alpha = 0.5,
+                     bins = 30) +
+      labs(title = paste("Histograma de", varN, "por", varC),
+           x = varN, y = "Frecuencia", fill = varC) +
+      theme_minimal(base_size = 9) +
+      theme(legend.position = "top")
+    
+    plots[[i]] <- grafico
+    i <- i + 1
+  }
+}
+
+num_plots <- length(plots)
+for (k in seq(1, num_plots, by = 4)) {
+  sub_plots <- plots[k:min(k + 3, num_plots)]
+  grid.arrange(grobs = sub_plots, ncol = 2)
+}
+```
+
+- La exploración de los estadísticos descriptivos cruzados confirma la coherencia interna del dataset y revela varios patrones importantes a tener en cuenta para el modelado. Por un lado, se observa una evolución lógica y esperable en la edad de matrimonio dependiendo de si se trata del primer matrimonio o de enlaces posteriores. Por otro lado, hay una fuerte dependencia entre el nivel educativo, los ingresos familiares y el nivel de estrés financiero.
+
+- Además, resulta destacable que las métricas psicológicas y de comportamiento (como el desprecio, la actitud defensiva o la frecuencia de discusiones) se mantienen estables a través de los distintos estratos sociodemográficos. Esto indica que las dinámicas de conflicto de la pareja son independientes del nivel educativo o económico, por lo que aportarán un valor predictivo propio y diferenciado al modelo final.
+
+### 2.2.3 Categorical vs. categorical
+
+#### 2.2.3.1 DESCRIPTIVO
+
+```{r}
+for (i in 1:(length(varCat2) - 1)) {
+  for (j in (i + 1):length(varCat2)) {
+    varc1 <- varCat2[i]
+    varc2 <- varCat2[j]
+    
+    tab <- table(total[[varc1]], total[[varc2]], useNA = "ifany")
+    
+    prop_table <- prop.table(tab)
+    print(prop_table)
+  }
+}
+```
+
+#### 2.2.3.2 GRÁFICOS
+
+```{r}
+par(mfrow = c(3, 3), mar = c(4, 4, 3, 1))
+
+for (i in 1:(length(varCat2) - 1)) {
+  for (j in (i + 1):length(varCat2)) {
+    varc1 <- varCat2[i]
+    varc2 <- varCat2[j]
+    
+    tab <- table(total[[varc1]], total[[varc2]], useNA = "ifany")
+    prop_table <- prop.table(tab)
+    
+    rownames(prop_table)[is.na(rownames(prop_table))] <- "<NA>"
+    colnames(prop_table)[is.na(colnames(prop_table))] <- "<NA>"
+    
+    barplot(prop_table, 
+            beside = TRUE, 
+            legend.text = TRUE,
+            main = paste(varc1, "vs", varc2),
+            col = rainbow(nrow(prop_table)),
+            las = 1,
+            cex.names = 0.8)
+  }
+}
+
+par(mfrow = c(1, 1))
+```
+- El análisis bivariante entre los predictores categóricos revela una distribución equilibrada y descarta problemas de redundancia o colinealidad. No se observan solapamientos absolutos entre variables (por ejemplo, entre la asistencia religiosa y la convivencia previa), lo que garantiza que cada variable aporta información única al modelo.
+
+- Asimismo, las tablas cruzadas confirman que los valores ausentes (NAs) se distribuyen de forma transversal y en proporciones lo suficientemente bajas como para proceder con una imputación basada en la moda, siempre y cuando sean aleatorios.
+
+- Finalmente, todas las combinaciones de categorías, incluso las minoritarias, presentan suficientes observaciones, reafirmando que no será necesario agrupar niveles antes del modelado.
+
+#### 2.2.3.3 CREUAMENT VARIABLES AMB DIVORCED {.tabset}
+
+##### Variables Numèriques vs. divorced
+
+```{r}
+library(ggplot2)
+library(gridExtra)
+
+plots_num <- list()
+i <- 1
+
+varNum_clean <- setdiff(varNum, c("divorced"))
+
+for (varN in varNum_clean) {
+  
+  train_sub <- train[!is.na(train[[varN]]), ]
+  
+  train_sub$divorced_f <- factor(train_sub$divorced, 
+                                 levels = c(0, 1), 
+                                 labels = c("No Divorciat (0)", "Divorciat (1)"))
+  
+  p <- ggplot(train_sub, aes(x = divorced_f, y = .data[[varN]], fill = divorced_f)) +
+        geom_boxplot(outlier.colour = "red", outlier.size = 1, alpha = 0.7) +
+        labs(title = paste(varN, "vs. Divorced"), 
+             x = "Estat", y = varN) +
+        theme_minimal(base_size = 9) +
+        theme(legend.position = "none") +
+        scale_fill_manual(values = c("steelblue", "#FF6666"))
+  
+  plots_num[[i]] <- p
+  i <- i + 1
+}
+
+num_plots <- length(plots_num)
+for (k in seq(1, num_plots, by = 4)) {
+  sub_plots <- plots_num[k:min(k + 3, num_plots)]
+  grid.arrange(grobs = sub_plots, ncol = 2)
+}
+
+```
+
+##### Variables Categòriques vs. divorced
+
+```{r}
+library(ggplot2)
+library(gridExtra)
+
+plots_cat <- list()
+i <- 1
+
+varCat_clean <- setdiff(varCat2, c("divorced"))
+
+for (varC in varCat_clean) {
+  
+  if (varC %in% colnames(train)) {
+    
+    tab <- table(train[[varC]], train$divorced, useNA = "ifany")
+    
+    prop_div <- prop.table(tab, margin = 1)[, "1"]
+    
+    df_plot <- data.frame(
+      Categoria = names(prop_div),
+      Prop_Divorci = as.numeric(prop_div)
+    )
+    
+    df_plot$Categoria[is.na(df_plot$Categoria)] <- "<NA>"
+    
+    p <- ggplot(df_plot, aes(x = Categoria, y = Prop_Divorci)) +
+          geom_bar(stat = "identity", fill = "#2b5c8f", alpha = 0.85) +
+          geom_text(aes(label = paste0(round(Prop_Divorci * 100, 1), "%")),
+                    vjust = -0.5, size = 3) +
+          scale_y_continuous(limits = c(0, max(df_plot$Prop_Divorci, na.rm = TRUE) * 1.2),
+                             labels = scales::percent) +
+          labs(title = paste("Taxa de Divorci per", varC), 
+               x = varC, y = "% Divorciats") +
+          theme_minimal(base_size = 9) +
+          theme(axis.text.x = element_text(angle = 45, hjust = 1))
+    
+    plots_cat[[i]] <- p
+    i <- i + 1
+  }
+}
+
+num_plots_cat <- length(plots_cat)
+if (num_plots_cat > 0) {
+  for (k in seq(1, num_plots_cat, by = 4)) {
+    sub_plots <- plots_cat[k:min(k + 3, num_plots_cat)]
+    grid.arrange(grobs = sub_plots, ncol = 2)
+  }
+}
+```
+- Al analizar la relación individual de cada variable con la variable objetivo (divorced) de únicamente el dataset train, observamos que no existen diferencias marcadas entre los grupos. En las numéricas, los valores de las personas divorciadas y no divorciadas son muy parecidos. Del mismo modo, en las categóricas, la tasa de divorcios se mantiene casi estable en todos los niveles.
+
+- Así pues, ninguna variable por sí sola es suficiente para predecir un divorcio de forma clara. Por lo tanto, para conseguir buenas predicciones, necesitaremos algoritmos más avanzados que sean capaces de combinar varias variables al mismo tiempo para encontrar patrones ocultos.
+
+
+# 3. Automatic Descriptive Analysis (EDA)
+
+## 3.1 Skim
+
+```{r}
+library(skimr)
+library(tidyverse)
+
+## Podem visualitzar un descriptiu de les dades 
+skim(total)
+```
+
+## 3.2 Vis
+```{r}
+library(visdat)
+
+## Busquem per a variables numériques o categóriques si hi ha NA's
+vis_dat(total, warn_large_data = FALSE)
+
+## Visualitzem percentatges de NA's en les variables
+vis_miss(total, warn_large_data = FALSE)
+
+## Generem la matriu de correlacions
+total %>% select(where(is.numeric)) %>% 
+  vis_cor()
+
+## Podem visualitzar condicionants de les dades. En aquest cas, mirem si tenim mes de 
+## 2 clases
+vis_expect(total, ~ .x > 2)
+```
+
+- El mapa de missings confirma visualmente que la proporción de NAs en el conjunto de datos es residual y se encuentra dispersa de forma aparentemente aleatoria. Ninguna variable presenta un volumen crítico de valores faltantes que obligue a su eliminación. Esta baja incidencia justifica la decisión de conservar todas las columnas y aplicar técnicas de imputación (mediana, media y moda) para tratar los registros incompletos sin distorsionar la distribución original de los datos.
+
+## 3.3 Inspectdf
+
+```{r}
+library(inspectdf)
+
+## Tipus de dades
+inspect_types(total) %>% show_plot()
+
+## Utilització de la memoria
+inspect_mem(total) %>% show_plot()
+
+## Comprovem NA's
+data_price_dummy <- total %>% 
+  mutate(price_dummy = if_else(money > 35, "High", "Low"))
+
+inspect_na(data_price_dummy %>% filter(price_dummy == "High"),
+           data_price_dummy %>% filter(price_dummy == "Low")) %>%
+  show_plot()
+
+## Comprovem la distribució de les variables 
+inspect_num(total) %>% show_plot()
+
+## check categorical variable distribution
+inspect_imb(total) %>% show_plot()
+
+## check two categorical
+inspect_imb(data_price_dummy %>% filter(price_dummy == "High"),
+            data_price_dummy %>% filter(price_dummy == "Low")) %>%
+  show_plot() + theme(legend.position = "none")
+
+## similiar to inspect_imb, but for all levels
+inspect_cat(total) %>% show_plot()
+
+inspect_cor(total) %>% show_plot()
+```
+
+## 3.4 DataReporter
+
+```{r}
+library("dataReporter")
+dataReporter::makeDataReport(total, output = "html", file = "report.Rmd")
+dataReporter::makeCodebook(data = total, file = "codebook.Rmd")
+```
+
+- El informe detalla que la gran mayoría de las variables presentan 2700 valores absentes, lo que equivale a un 6% de pérdida de información. Variables como ID, origen, years_married, marriage_number y child_before_marriage no presentan ninguna observación ausente (0%). Ese 6% justifica plenamente proceder con la imputación de datos sin necesidad de descartar columnas.
+
+- Las alertas (×) en la columna "Any problems?" están causadas por la existencia de valores extremos.
+
+- En age_at_marriage el algoritmo marca como posibles atípicos edades de matrimonio tempranas (16, 17) y avanzadas (de 55 a 68 años).
+- En la variable de ingresos household_income_usd, destacan los valores inferiores (9000 a 9900) y los superiores (hasta 600.000).
+- Variables como years_married hacen saltar la alerta por duraciones extremas (de 42,6 a 55 años). 
+- Otras variables numéricas como n_children (con valores de 0), contempt y stonewalling (valores cercanos a 10), o positive_negative_ratio (valores extremos de 0,2 o cercanos a 20) también generan alertas por atípicos. 
+
+- La variable ID recibe una alerta expresa por ser una clave con 45000 valores completamente únicos. Esto valida matemáticamente nuestra decisión previa de tratarla como una simple etiqueta de identificación y excluirla de la fase de modelado (aquí también entra la variable origen que hemos creado nosostros para saber la procedencia de la pareja).
+
+
+## 3.5 DataExplorer
+
+```{r}
+library(DataExplorer)
+plot_str(total)
+introduce(total)
+
+plot_intro(total)
+
+plot_missing(total)
+
+plot_bar(total)
+
+plot_bar(total, with = "money")
+
+plot_bar(total, with = "cash_type")
+
+plot_histogram(total)
+
+plot_correlation(na.omit(total), maxcat = 5L)
+```
+
+## 3.6 SmartEDA
+
+```{r}
+library("SmartEDA")
+## Overview of the data
+ExpData(data = total,type = 1)
+
+## structure of the data    
+ExpData(data = total,type = 2)
+```
+
+### 3.6.1 Frequency or custom tables for categorical variables
+
+```{r}
+SmartEDA::ExpCTable(total,Target=NULL,margin=1,clim=10,nlim=5,round=2,bin=NULL,per=T)
+```
+
+## 3.7 Esquisse
+
+```{r}
+esquisse::esquisser(total)
+```
+
+
+# 4. TRACTAMENT DELS MISSINGS
+
+## 4.1 VISIÓ GENERAL DELS MISSINGS
+
+```{r}
+library(skimr)
+library(dplyr)
+
+skim(total)
+
+missing_summary <- total %>%
+  summarise(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "NAs") %>%
+  mutate(Porcentaje_NA = round((NAs / nrow(total)) * 100, 2)) %>%
+  arrange(desc(Porcentaje_NA))
+print(missing_summary %>% filter(NAs > 0))
+```
+
+- Tenemos pocos missings en cada variable (6%), de manera que analizaremos si son aleatorios o siguen algún patrón concreto para poder imputarlos con el método más preciso en este caso.
+
+####
