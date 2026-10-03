@@ -12,9 +12,10 @@ knitr::opts_chunk$set(echo = TRUE)
 ## 1. DESCRIPCIÓN DE LA BASE DE DATOS
 
 ```{r}
-library(readr)
-test <- read_csv("test.csv")
-train <- read_csv("train.csv")
+library(tidyverse)
+library(here)
+test <- read_csv(here("data", "test.csv"))
+train <- read_csv(here("data", "train.csv"))
 
 total <- rbind(test,train[,-23])
 
@@ -24,7 +25,6 @@ total$origen <- origen_data
 ```
 
 ```{r}
-library(tidyverse)
 clases <- sapply(total, class)
 varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
 varCat <- names(clases)[which(clases %in% c("character", "factor"))]
@@ -139,8 +139,8 @@ for (var in varCat) {
   p <- ggplot(data = tabla, aes(x = Var1, y = Freq)) +
         geom_bar(stat = "identity", fill = "steelblue") +
         geom_text(aes(label = paste0(round(Freq * 100, 2), "%")),
-                  vjust = -0.5, color = "black", size = 3.5) +  # vjust negatiu per posar el text a dalt
-        scale_y_continuous(limits = c(0, max(tabla$Freq) * 1.15)) +  # espai per al text
+                  vjust = -0.5, color = "black", size = 3.5) +  # vjust negatiu per posar el text a sobre
+        scale_y_continuous(limits = c(0, max(tabla$Freq) * 1.15)) +  # espai pel text
         theme_minimal() +
         labs(title = paste("Distribución de", var), x = var, y = "Proporción")
   
@@ -151,7 +151,7 @@ for (var in varCat) {
 # Mostrar tots els gràfics en un grid amb 2 columnes
 grid.arrange(grobs = plots, ncol = 2)
 ```
-- Las variables ID i origen ayudan en la identificación de una pareja concreta y la procedencia en el dataset. En el modelo no tendrán lugar, no seran predictoras, ya que no son informatives, son puramente de control.
+- Las variables ID y origen ayudan en la identificación de una pareja concreta y la procedencia en el dataset. En el modelo no tendrán lugar, no seran predictoras, ya que no son informativas, son puramente de control.
 
 
 ## 2.2 ANÁLISIS BIVARIANTE
@@ -163,6 +163,8 @@ grid.arrange(grobs = plots, ncol = 2)
 ```{r}
 cor(total[, varNum], use = "pairwise.complete.obs")
 ```
+
+Podemos destacar una correlación moderada de -0.402 entre las variables household_income_usd y financial_stress.
 
 #### 2.2.1.2 GRÁFICOS {.tabset}
 
@@ -178,7 +180,7 @@ library(ggcorrplot)
 corr <- round(cor(total[, varNum], use = "pairwise.complete.obs"), 1)
 ggcorrplot(corr, lab = T)
 ```
-O- bservamos correlaciones débiles entre los predictores numéricos, situándose en su mayoría en el rango de -0.4 a 0.2. Por tanto, descartamos problemas de multicolinealidad severa y no será necesario eliminar variables por alta redundancia lineal en esta fase.
+Observamos correlaciones débiles entre los predictores numéricos, situándose en su mayoría en el rango de -0.4 a 0.2. Por lo tanto, descartamos problemas de multicolinealidad severa y no será necesario eliminar variables por alta redundancia lineal en esta fase.
 
 ### 2.2.2 Numerical vs. categorical
 
@@ -421,6 +423,7 @@ vis_expect(total, ~ .x > 2)
 
 ```{r}
 library(inspectdf)
+library(ggplot2)
 
 ## Tipus de dades
 inspect_types(total) %>% show_plot()
@@ -429,12 +432,14 @@ inspect_types(total) %>% show_plot()
 inspect_mem(total) %>% show_plot()
 
 ## Comprovem NA's
-data_price_dummy <- total %>% 
-  mutate(price_dummy = if_else(money > 35, "High", "Low"))
+quantils_household_income <- quantile(total$household_income_usd, na.rm=T)
 
-inspect_na(data_price_dummy %>% filter(price_dummy == "High"),
-           data_price_dummy %>% filter(price_dummy == "Low")) %>%
-  show_plot()
+total_household_income_cat <- total %>% 
+  mutate(household_income_usd_cat = if_else(household_income_usd < as.numeric(quantils_household_income ["25%"]), "Bajo", 
+                                            ifelse(household_income_usd < as.numeric(quantils_household_income["75%"]), "Mediano", "Alto")))
+
+inspect_na(total_household_income_cat %>% filter(household_income_usd_cat %in% c("Bajo", "Mediano","Alto"))) %>%
+             show_plot()
 
 ## Comprovem la distribució de les variables 
 inspect_num(total) %>% show_plot()
@@ -443,12 +448,11 @@ inspect_num(total) %>% show_plot()
 inspect_imb(total) %>% show_plot()
 
 ## check two categorical
-inspect_imb(data_price_dummy %>% filter(price_dummy == "High"),
-            data_price_dummy %>% filter(price_dummy == "Low")) %>%
+inspect_imb(total_household_income_cat %>% filter(household_income_usd_cat %in% c("Bajo", "Mediano","Alto")))%>%
   show_plot() + theme(legend.position = "none")
 
 ## similiar to inspect_imb, but for all levels
-inspect_cat(total) %>% show_plot()
+inspect_cat(total) %>% inspectdf::show_plot()
 
 inspect_cor(total) %>% show_plot()
 ```
