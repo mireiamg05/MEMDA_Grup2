@@ -1,0 +1,42 @@
+---
+title: "2_Tractament_missings"
+output: html_document
+date: "2026-10-03"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Importar les dades
+```{r}
+library(tidyverse)
+library(here)
+test <- read_csv(here("data", "test.csv"))
+train <- read_csv(here("data", "train.csv"))
+total <- read_csv(here("data", "total.csv"))
+```
+
+
+
+# 4. TRACTAMENT DELS MISSINGS
+
+## 4.1 VISIÓ GENERAL DELS MISSINGS
+
+```{r}
+library(skimr)
+library(dplyr)
+
+skim(total)
+
+missing_summary <- total %>%
+  summarise(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "NAs") %>%
+  mutate(Porcentaje_NA = round((NAs / nrow(total)) * 100, 2)) %>%
+  arrange(desc(Porcentaje_NA))
+print(missing_summary %>% filter(NAs > 0))
+```
+
+- Tenemos pocos missings en cada variable (6%), de manera que analizaremos si son aleatorios o siguen algún patrón concreto para poder imputarlos con el método más preciso en este caso.
+
+####
