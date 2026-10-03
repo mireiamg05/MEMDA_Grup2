@@ -1,0 +1,18 @@
+## 1- Importació de dades
+install.packages("tidyverse")
+library(tidyverse) # inclou readr i la resta de paquets principals
+
+install.packages("here")
+library(here) # Facilita la importació a R de fitxers en una altra carpeta diferent de "scripts"
+
+library(psych)
+library(ggplot2)
+library(patchwork)
+library(gridExtra)
+
+install.packages("PerformanceAnalytics")
+library(PerformanceAnalytics)
+
+install.packages("ggcorrplot")
+library(ggcorrplot)
+
