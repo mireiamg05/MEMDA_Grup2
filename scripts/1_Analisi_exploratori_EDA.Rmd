@@ -461,8 +461,9 @@ inspect_cor(total) %>% show_plot()
 
 ```{r}
 library("dataReporter")
-dataReporter::makeDataReport(total, output = "html", file = "report.Rmd")
-dataReporter::makeCodebook(data = total, file = "codebook.Rmd")
+library("here")
+dataReporter::makeDataReport(total, output = "html", file = here("output", "EDA", "report.Rmd"))
+dataReporter::makeCodebook(data = total, file = here("output", "EDA", "codebook.Rmd"))
 ```
 
 - El informe detalla que la gran mayoría de las variables presentan 2700 valores absentes, lo que equivale a un 6% de pérdida de información. Variables como ID, origen, years_married, marriage_number y child_before_marriage no presentan ninguna observación ausente (0%). Ese 6% justifica plenamente proceder con la imputación de datos sin necesidad de descartar columnas.
@@ -490,9 +491,7 @@ plot_missing(total)
 
 plot_bar(total)
 
-plot_bar(total, with = "money")
-
-plot_bar(total, with = "cash_type")
+plot_bar(total, with = "household_income_usd")
 
 plot_histogram(total)
 
@@ -519,28 +518,11 @@ SmartEDA::ExpCTable(total,Target=NULL,margin=1,clim=10,nlim=5,round=2,bin=NULL,p
 ## 3.7 Esquisse
 
 ```{r}
+library(esquisse)
 esquisse::esquisser(total)
 ```
 
-
-# 4. TRACTAMENT DELS MISSINGS
-
-## 4.1 VISIÓ GENERAL DELS MISSINGS
-
+# Guardar la base de dades total
 ```{r}
-library(skimr)
-library(dplyr)
-
-skim(total)
-
-missing_summary <- total %>%
-  summarise(across(everything(), ~ sum(is.na(.)))) %>%
-  pivot_longer(cols = everything(), names_to = "Variable", values_to = "NAs") %>%
-  mutate(Porcentaje_NA = round((NAs / nrow(total)) * 100, 2)) %>%
-  arrange(desc(Porcentaje_NA))
-print(missing_summary %>% filter(NAs > 0))
+write_csv(total, file=here("data", "total.csv"))
 ```
-
-- Tenemos pocos missings en cada variable (6%), de manera que analizaremos si son aleatorios o siguen algún patrón concreto para poder imputarlos con el método más preciso en este caso.
-
-####
