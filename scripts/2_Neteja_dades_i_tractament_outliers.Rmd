@@ -8,4 +8,19 @@ date: "2026-10-04"
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-## Importar dades
+# Importar les dades
+
+```{r, warning=F}
+library(tidyverse)
+library(here)
+test <- read_csv(here("data", "test.csv"))
+train <- read_csv(here("data", "train.csv"))
+total <- read_csv(here("data", "total.csv"))
+```
+
+# Neteja de les dades
+
+```{r}
+
+```
+
