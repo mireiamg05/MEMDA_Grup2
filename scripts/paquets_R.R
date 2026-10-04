@@ -23,3 +23,7 @@ library(esquisse)
 # 2- Neteja de les dades
 install.packages("dlookr")
 library(dlookr)
+
+# 3- Tractament outliers
+#install.packages("EnvStats")
+library(EnvStats)
