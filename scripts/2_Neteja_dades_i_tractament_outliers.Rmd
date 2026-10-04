@@ -93,22 +93,13 @@ for(var in varNum){
 
 ```
 
-### Boxplot
+### Boxplot 
 
 ```{r}
-library(ggplot2)
-library(patchwork)
+# Crear un boxplot per cada variable
 
+library(ggplot2)
 for (var in varNum) {
-  
-  mean_val <- mean(total[[var]], na.rm = TRUE)
-  
-  histo <- ggplot(total, aes(x = .data[[var]])) + 
-    geom_histogram(aes(y = after_stat(density)), colour = "black", fill = "white", bins = 30, na.rm = TRUE) +
-    geom_density(alpha = .2, fill = "#FF6666", na.rm = TRUE) +
-    geom_vline(xintercept = mean_val, color = "blue", linetype = "dashed", linewidth = 1) +
-    ggtitle(paste("Histograma de", var)) +
-    theme_minimal()
   
   boxp <- ggplot(total, aes(y = .data[[var]])) + 
     geom_boxplot(outlier.colour = "red", outlier.shape = 8,
@@ -116,8 +107,30 @@ for (var in varNum) {
     ggtitle(paste("Boxplot de", var)) +
     theme_minimal()
 
-  p_var <- histo + boxp + plot_layout(ncol = 2)
-  print(p_var)
+  plot(boxp)
 }
+
+```
+
+
+### Z-score
+
+```{r}
+for(var in varNum){
+ valorEscalado <- as.vector(scale(total[, var]))
+ hist(valorEscalado, main=paste("Histograma de ",var)) 
+ 
+ grafic <- ggplot(data.frame(valor = valorEscalado), aes(x = valor)) +
+    geom_histogram(binwidth = 0.5, fill = "skyblue", color = "black") +  # Histograma
+    geom_vline(xintercept = c(3, -3), linetype = "dashed", color = "red", size = 1) + #      Líneas horizontales
+    theme_minimal() + labs(title=paste("Histograma de ",var))
+ 
+ plot(grafic)
+}
+
+```
+
+```{r}
+
 ```
 
