@@ -15,6 +15,11 @@ library(here)
 test <- read_csv(here("data", "test.csv"))
 train <- read_csv(here("data", "train.csv"))
 total <- read_csv(here("data", "total.csv"))
+
+
+clases <- sapply(total, class)
+varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
+varCat <- names(clases)[which(clases %in% c("character", "factor"))]
 ```
 
 
