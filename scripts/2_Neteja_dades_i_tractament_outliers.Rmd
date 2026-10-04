@@ -16,11 +16,80 @@ library(here)
 test <- read_csv(here("data", "test.csv"))
 train <- read_csv(here("data", "train.csv"))
 total <- read_csv(here("data", "total.csv"))
+
+clases <- sapply(total, class)
+varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
+varCat <- names(clases)[which(clases %in% c("character", "factor"))]
+
+# Passar variables categòriques a factor
+var_factor <- varCat[varCat!="ID"]
+total[var_factor] <- lapply(total[var_factor],factor)
 ```
 
 # Neteja de les dades
 
+## Neteja de les dades a nivell de variable
+
 ```{r}
+library(dlookr)
+dlookr::diagnose(total)
+```
+
+## Observacions duplicades o irrellevants
+```{r}
+head(overview(total), n = 9)
+```
+
+# Outliers
+```{r}
+diagnose_numeric(total)
+diagnose_category(total)
+```
+
+A partir de estas tablas podemos ver un resumen de los datos de las variables numéricas y de las categóricas.
+
+## Detecció d'outliers univariant
+
+### Max i min
+
+En primer lugar observamos los valores máximos y mínimos de cada variable numérica, para saber el rango de los datos y ver si existe algún valor extraño.
+
+```{r}
+for(var in varNum) {
+  x <- total[[var]]
+  cat("var. ", var, ": \n\t min: ", min(x, na.rm = T), "\n\t max: ", max(x, na.rm=T), "\n")
+}
+```
+
+A partir de los máximos y mínimos de cada variable, no se observan valores aparentemente fuera de rango.
+
+### IQR
+
+```{r, results='hide'}
+library(EnvStats)
+
+IQROutlier <- function(variable, rmnas = TRUE) {
+  IQ <- iqr(variable, na.rm = rmnas)
+  
+  # Obtenir els quantils
+  q <- quantile(variable, probs = c(0.25, 0.75), na.rm=rmnas)
+  
+  # Límits inferior i superior
+  intInf <- q[[1]] - 1.5*IQ
+  intSup <- q[[2]] + 1.5*IQ
+  posicions <- which(variable > intSup | variable < intInf)
+  if (length(posicions) > 0) {
+    cat("Existeixen outliers en les posicions:", paste0(posicions, collapse = ", "))
+  } else {
+    cat("No existeixen outliers")
+  }
+  return(posicions)
+}
+
+outliers_IQR <- list()
+for(var in varNum){
+  outliers_IQR[[var]] <- IQROutlier(total[[var]])
+}
 
 ```
 
