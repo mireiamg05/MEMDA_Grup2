@@ -1,0 +1,11 @@
+---
+title: "2_Neteja_dades_i_tractament_outliers"
+output: html_document
+date: "2026-10-04"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Importar dades
