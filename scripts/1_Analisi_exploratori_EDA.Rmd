@@ -444,18 +444,20 @@ inspect_na(total_household_income_cat %>% filter(household_income_usd_cat %in% c
 ## Comprovem la distribució de les variables 
 inspect_num(total) %>% show_plot()
 
-## check categorical variable distribution
+## Comprovem la distribució de les variables categòriques 
 inspect_imb(total) %>% show_plot()
 
-## check two categorical
+## Comprovem una altra variable categòrica
 inspect_imb(total_household_income_cat %>% filter(household_income_usd_cat %in% c("Bajo", "Mediano","Alto")))%>%
   show_plot() + theme(legend.position = "none")
 
-## similiar to inspect_imb, but for all levels
-inspect_cat(total) %>% inspectdf::show_plot()
-
-inspect_cor(total) %>% show_plot()
 ```
+
+A partir del primer gráfico podemos observar el tipo de datos que tiene cada variable y como hay más variables numéricas (14) que categóricas (9).
+
+El segundo gráfico nos muestra la distribución de la memoria entre las distintas variables. Podemos ver como la que ocupa más es la variable ID.
+
+A continuación podemos observar a partir de distintos gráficos el número de NA's por cada variable, la distribución de las distintas variables numéricas y el total del nivel más común por variable.
 
 ## 3.4 DataReporter
 
