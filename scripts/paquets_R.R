@@ -28,6 +28,11 @@ library(dlookr)
 #install.packages("EnvStats")
 library(EnvStats)
 
+install.packages("mvoutlier")
+library(mvoutlier)
+
+install.packages("MVN")
+
 # 4- Missings
 #install.packages("naniar")
 library(naniar)
