@@ -29,42 +29,41 @@ total[var_factor] <- lapply(total[var_factor],factor)
 # Neteja de les dades
 
 ## Neteja de les dades a nivell de variable
-
 ```{r}
 library(dlookr)
 dlookr::diagnose(total)
 ```
+Vemos que las variables ID, marriage_number, child_before_marriage, years_married y origen están 100% completas. Todas las otras variables tienen exactamente 2700 valores nulos cada una (6% del total).
 
 ## Observacions duplicades o irrellevants
 ```{r}
 head(overview(total), n = 9)
 ```
+Vemos que no hay observaciones duplicadas, por lo tanto, no hace falta aplicar ningun filtro de eliminación de filas duplicadas
 
 # Outliers
+A partir de estas tablas podemos ver un resumen de los datos de las variables numéricas y de las categóricas.
 ```{r}
 diagnose_numeric(total)
 diagnose_category(total)
 ```
-
-A partir de estas tablas podemos ver un resumen de los datos de las variables numéricas y de las categóricas.
+A simple vista no se ven errores, todos los valores se encuentran dentro de los parámetros lógicos para cada variable. Mantenemos todas las observaciones, de momento.
 
 ## Detecció d'outliers univariant
 
 ### Max i min
-
 En primer lugar observamos los valores máximos y mínimos de cada variable numérica, para saber el rango de los datos y ver si existe algún valor extraño.
-
 ```{r}
 for(var in varNum) {
   x <- total[[var]]
   cat("var. ", var, ": \n\t min: ", min(x, na.rm = T), "\n\t max: ", max(x, na.rm=T), "\n")
 }
 ```
-
 A partir de los máximos y mínimos de cada variable, no se observan valores aparentemente fuera de rango.
 
 ### IQR
-
+Otra forma de detectar outliers es usando el rango intercuartílico (IQR). 
+Se definen como outliers los puntos que quedan fuera del intervalo: [Q1 - 1.5 * IQR, Q3 + 1.5 * IQR].
 ```{r, results='hide'}
 library(EnvStats)
 
@@ -92,9 +91,9 @@ for(var in varNum){
 }
 
 ```
+Las variables financial_stress, criticism, defensiveness i repair_attempt_succes no contienen ningún outlier. Las otras variables sí que contienen outliers pero con porcentajes moderados (entre 0% y 5%).
 
 ### Boxplot 
-
 ```{r}
 # Crear un boxplot per cada variable
 
