@@ -130,7 +130,43 @@ for(var in varNum){
 
 ```
 
-```{r}
+## Multivariante
 
+### Cas general
+
+```{r}
+# Mirar errors
+library(mvoutlier)
+total_numeric <- total[,varNum]; Y <- as.matrix(total_numeric)
+distances <- dd.plot(Y,quan=1/2, alpha=0.025)
+
+head(distances$md.cla)
+head(distances$md.rob)
+
+```
+
+```{r}
+par(mfrow=c(1, 1))
+library(MVN)
+
+
+numericas_sin_na <- na.omit(total_numeric) # Variables sin NA y numéricas
+
+mvnoutliers <- mvn(data = numericas_sin_na, mvn_test = "mardia", 
+                   univariate_test = "AD", 
+              multivariate_outlier_method = "adj",
+              show_new_data = TRUE)
+head(summary(mvnoutliers, select = "outliers"))
+
+head(summary(mvnoutliers, select = "new_data"))
+
+head(summary(mvnoutliers, select = "mvn"))
+```
+
+### Mahalanobis
+
+```{r}
+distancia_mahalanobis <- mahalanobis(total_numeric, colMeans(total_numeric), cov(total_numeric))
+plot(density(distancia_mahalanobis, na.rm = T))
 ```
 
