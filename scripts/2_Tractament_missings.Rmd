@@ -44,4 +44,70 @@ print(missing_summary %>% filter(NAs > 0))
 
 - Tenemos pocos missings en cada variable (6%), de manera que analizaremos si son aleatorios o siguen algún patrón concreto para poder imputarlos con el método más preciso en este caso.
 
-####
+## 4.2 TIPUS DE MISSINGS
+
+### TEST DE LITTLE
+
+El test de Little nos permite detectar si tenemos unos NA generados aleatoriamente (MCAR) o no. 
+
+$$\begin{cases} H_0: \text{Los datos son MCAR} \\ H_1: \text{Los datos no son MCAR} \end{cases}$$
+
+```{r}
+library(naniar)
+
+naniar::mcar_test(total)
+```
+
+- El test de Little ha dado un resultado con p-valor mayor a 0.05, por lo cual no podemos rechazar la hipótesis nula y se asume que los missings son aleatorios y sin patrones. 
+
+## 4.3 PATRONS DESCRIPTIUS DELS NA
+
+Este apartado nos permitirá confirmar el test de Little. Buscamos que no haya patrones descriptivos claros en los gráficos.
+
+### RELACIONS ENTRE ELS NA
+
+```{r}
+library(visdat)
+library(ggplot2)
+library(naniar)
+
+vis_dat(total, warn_large_data = FALSE)
+```
+
+Al revisar la matriz de datos, se puede ver que los valores faltantes (líneas grises) aparecen de forma bastante dispersa a lo largo de las 45.000 filas. No se observan grandes acumulaciones de valores nulos, lo que coincide con el resultado del test de Little y apoya que los datos siguen un patrón MCAR.
+
+### VISUALITZACIÓ DE NA PER VARIABLES
+
+```{r}
+gg_miss_var(total, show_pct = TRUE)
+```
+El gráfico confirma de forma visual la homogeneidad observada al inicio del análisis. Todas las variables afectadas se sitúan en el 6% de valores faltantes, muy lejos del límite habitual del 20% que requeriría descartar alguna columna.
+
+### DETECCIÓ DE NA EN LA BASE DE DADES
+
+Para evaluar de forma bivariada si la ausencia de datos en una variable depende de los valores de otra variable continua, utilizamos una **matriz sombra**. Esto nos permite segmentar el conjunto de datos según la presencia o ausencia de faltantes (`!NA` vs `NA`) en una variable objetivo y comparar tanto sus estadísticos descriptivos clave como sus funciones de densidad.
+
+```{r}
+# Crear la matriz sombra
+total_shadow <- bind_shadow(total)
+
+# Comparar estadísticos descriptivos según la presencia de NA
+total %>% 
+  bind_shadow() %>% 
+  group_by(age_at_marriage_NA) %>% 
+  summarise_at(.vars = "household_income_usd",
+               .funs = c("mean", "sd", "var", "min", "max"),
+               na.rm = TRUE)
+
+# Gráfico de densidad comparativo
+ggplot(total_shadow, 
+       aes(x = household_income_usd, 
+           colour = age_at_marriage_NA)) +
+  geom_density()
+```
+Se han seleccionado las variables household_income_usd y age_at_marriage_NA para comprobar si la ausencia de datos sobre la edad al casarse puede estar relacionada con el nivel de ingresos del hogar. household_income_usd es una variable cuantitativa continua, por lo que permite comparar de forma clara la distribución de los ingresos entre las personas que tienen este dato disponible y las que no.
+
+Como se puede observar en el gráfico, las curvas de densidad de los ingresos son muy parecidas tanto para los valores disponibles como para los valores faltantes de age_at_marriage_NA. No se aprecian diferencias importantes entre ambas distribuciones, lo que indica que la falta de este dato no parece estar relacionada con el nivel de ingresos. Por tanto, este resultado es coherente con la hipótesis de que los datos faltantes se producen de forma aleatoria (MCAR), tal y como también indicó el test de Little.
+
+El análisis descriptivo de los valores faltantes confirma que los NAs se distribuyen de forma completamente dispersa y homogénea en todo el conjunto de datos. Las comparaciones gráficas mediante matrices sombra demuestran que la pérdida de datos en una variable no altera el comportamiento ni los valores del resto, respaldando visualmente la conclusión del test de Little (MCAR). Al ser una pérdida baja y uniforme en todas las columnas (6%), no descartamos ninguna variable y pasamos directamente a la fase de imputación.
+

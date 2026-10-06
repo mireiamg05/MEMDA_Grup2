@@ -31,3 +31,6 @@ library(EnvStats)
 # 4- Missings
 #install.packages("naniar")
 library(naniar)
+
+#install.packages("visdat")
+library(visdat)
