@@ -27,3 +27,7 @@ library(dlookr)
 # 3- Tractament outliers
 #install.packages("EnvStats")
 library(EnvStats)
+
+# 4- Missings
+#install.packages("naniar")
+library(naniar)
