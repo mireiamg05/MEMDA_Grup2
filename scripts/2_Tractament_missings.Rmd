@@ -111,3 +111,5 @@ Como se puede observar en el gráfico, las curvas de densidad de los ingresos so
 
 El análisis descriptivo de los valores faltantes confirma que los NAs se distribuyen de forma completamente dispersa y homogénea en todo el conjunto de datos. Las comparaciones gráficas mediante matrices sombra demuestran que la pérdida de datos en una variable no altera el comportamiento ni los valores del resto, respaldando visualmente la conclusión del test de Little (MCAR). Al ser una pérdida baja y uniforme en todas las columnas (6%), no descartamos ninguna variable y pasamos directamente a la fase de imputación.
 
+## 4.4 IMPUTACIÓ DELS NA
+
