@@ -113,3 +113,309 @@ El análisis descriptivo de los valores faltantes confirma que los NAs se distri
 
 ## 4.4 IMPUTACIÓ DELS NA
 
+Para este apartado probaremos distintos tipos de imputación para ver cual da unos mejores resultados. 
+
+### IMPUTACIÓN SIMPLE CON MEDIA
+
+A modo de demostración, aplicaremos la imputación simple por la media únicamente a una variable numérica (household_income_usd). Partimos de la premisa de que este método es subóptimo, ya que sustituir los valores perdidos por una constante suele reducir drásticamente la varianza y alterar la distribución real de los datos. Por tanto, no aplicaremos este método a toda la base de datos; su único propósito aquí es generar un modelo de referencia (*baseline*) malo para demostrar visualmente sus carencias frente a los métodos iterativos multivariantes que utilizaremos después.
+
+```{r}
+total_imp_media <- total
+
+total_imp_media$imputed_income <- with(total_imp_media, Hmisc::impute(household_income_usd, mean))
+
+# Preparamos los datos en formato largo para ggplot
+df_long_media <- total_imp_media %>%
+  select(household_income_usd, imputed_income) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Valor")
+
+# Visualizamos la distorsión que genera la media
+ggplot(df_long_media, aes(x = Valor, fill = Variable)) +
+  geom_density(alpha = 0.3) + 
+  labs(title = "Densidad: Original vs Imputación por Media",
+       x = "Household Income USD",
+       y = "Densidad") +
+  theme_minimal() +
+  scale_fill_manual(values = c("blue", "red"))
+```
+
+El gráfico de densidad compara la distribución original de los datos (household_income_usd) en azul con la variable imputada (imputed_income) en rojo. Al usar colores transparentes, las dos distribuciones se superponen y se puede ver fácilmente dónde coinciden. El problema se observa en el pico rojo que sobresale, causado por agrupar todos los valores perdidos (el 6%) en un único valor: la media. Esto reduce la variabilidad de los datos y modifica su distribución natural, mostrando por qué sería mejor utilizar métodos multivariantes más avanzados.
+
+### MULTIPLE IMPUTATION BY CHAINED EQUATIONS (MICE)
+
+Pese a que los apuntes eliminan las variables categóricas, no lo haremos. El único requisito previo de MICE es transformar las variables de texto a factores.
+
+```{r}
+# Convertimos las variables categóricas a tipo factor usando el vector varCat
+total_mice <- total %>%
+  mutate(across(all_of(varCat), as.factor))
+
+# Verificamos que el cambio se ha hecho correctamente
+str(total_mice %>% select(all_of(varCat)))
+```
+```{r}
+# Excluimos la variable ID para que MICE no colapse
+total_mice_model <- total_mice %>% select(-ID)
+
+# BORRAR: TARDA BASTANT EN EXECUTARSE SENCER
+imputed_Data <- mice::mice(total_mice_model, m = 5, maxit = 5, seed = 123)
+
+# Extraemos la base de datos completa de la primera iteración
+completeData_mice <- mice::complete(imputed_Data, action = 1)
+
+# Recuperamos el ID para no perderlo en nuestra base de datos imputada
+completeData_mice$ID <- total_mice$ID
+```
+
+```{r}
+for (var in varNum) {
+  # Solo graficamos si la variable original tenía algún NA
+  if (sum(is.na(total[[var]])) > 0) {
+    
+    df_num <- data.frame(
+      Original = total[[var]],
+      Imputado = completeData_mice[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Valor")
+    
+    p_num <- ggplot(df_num, aes(x = Valor, fill = Estado)) +
+      geom_density(alpha = 0.4) +
+      labs(title = paste("Densidad MICE:", var), x = var, y = "Densidad") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue"))
+    
+    print(p_num)
+  }
+}
+```
+
+```{r}
+for (var in varCat) {
+  # Excluimos el ID y solo graficamos si había NAs
+  if (var != "ID" && sum(is.na(total[[var]])) > 0) {
+    
+    df_cat <- data.frame(
+      Original = total[[var]],
+      Imputado = completeData_mice[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Categoria") %>%
+      filter(!is.na(Categoria)) # Filtramos los NAs originales para que no salgan como una barra extra
+    
+    p_cat <- ggplot(df_cat, aes(x = Categoria, fill = Estado)) +
+      geom_bar(position = "dodge") +
+      labs(title = paste("Distribución MICE:", var), x = var, y = "Frecuencia") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue")) +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1))
+    
+    print(p_cat)
+  }
+}
+```
+
+Se puede observar que para las variables numéricas las densidades de los datos originales y los imputados se superponen a la perfección, por lo que el algoritmo de MICE ha funcionado bien. En cuanto las variables categóricas, las diferencias observadas se deben a que el data frame original, al haber eliminado los NA es más pequeño y tiene menos observaciones, pero se puede observar que a priori se ha conseguido una buena imputación.
+
+### KNN
+
+Aunque el algoritmo KNN permite imputar datos mixtos mediante métricas específicas (como la distancia de Gower), se ha descartado su uso en este análisis. La alta sensibilidad del método respecto a la métrica de distancia elegida y el elevado coste computacional de calcular la matriz de distancias hacen que no sea la opción más eficiente.
+
+### MISSFOREST
+
+```{r}
+library(missForest)
+
+# Convertimos las variables categóricas a tipo factor usando el vector varCat
+total_missforest <- total %>%
+  mutate(across(all_of(varCat), as.factor))
+
+# Excluimos la variable ID para que el modelo no la procese
+total_missforest_model <- total_missforest %>% select(-ID)
+
+set.seed(123)
+imputed_missforest <- missForest(as.data.frame(total_missforest_model))
+
+# Extraemos la base de datos completada y recuperamos la variable ID
+completeData_missforest <- imputed_missforest$ximp
+completeData_missforest$ID <- total_missforest$ID
+```
+
+```{r}
+for (var in varNum) {
+  # Solo graficamos si la variable original tenía algún NA
+  if (sum(is.na(total[[var]])) > 0) {
+    
+    df_num <- data.frame(
+      Original = total[[var]],
+      Imputado = completeData_missforest[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Valor")
+    
+    p_num <- ggplot(df_num, aes(x = Valor, fill = Estado)) +
+      geom_density(alpha = 0.4) +
+      labs(title = paste("Densidad missForest:", var), x = var, y = "Densidad") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue"))
+    
+    print(p_num)
+  }
+}
+```
+
+```{r}
+for (var in varCat) {
+  # Excluimos el ID y solo graficamos si había NAs
+  if (var != "ID" && sum(is.na(total[[var]])) > 0) {
+    
+    df_cat <- data.frame(
+      Original = total[[var]],
+      Imputado = completeData_missforest[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Categoria") %>%
+      filter(!is.na(Categoria)) # Filtramos los NAs originales
+    
+    p_cat <- ggplot(df_cat, aes(x = Categoria, fill = Estado)) +
+      geom_bar(position = "dodge") +
+      labs(title = paste("Distribución missForest:", var), x = var, y = "Frecuencia") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue")) +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1))
+    
+    print(p_cat)
+  }
+}
+```
+
+### MIMMI
+
+Aplicamos la metodología **MiMMi** (Gibert, 2014), que combina un agrupamiento jerárquico de las observaciones completas (utilizando la distancia de Gower) e imputa los valores faltantes mediante la media (para numéricas) o la moda (para categóricas) dentro de cada clúster.
+
+Este primer bloque de código incluye la función.
+
+```{r}
+uncompleteVar <- function(vector) { any(is.na(vector)) }
+
+Mode <- function(x) {
+  x <- as.factor(x)
+  maxV <- which.max(table(x))
+  return(levels(x)[maxV])
+}
+
+MiMMi <- function(data, priork = -1) {
+  colsMiss <- which(sapply(data, uncompleteVar))
+  if (length(colsMiss) == 0) {
+    print("Non missing values found")
+    out <- data
+  } else {
+    K <- dim(data)[2]
+    colsNoMiss <- setdiff(c(1:K), as.vector(colsMiss))
+  
+    dissimMatrix <- daisy(data[, colsNoMiss], metric = "gower", stand = TRUE)
+    distMatrix <- dissimMatrix^2
+  
+    hcdata <- hclust(distMatrix, method = "ward.D2")
+    
+    nk <- 2
+    if (priork == -1) {
+      nk <- 3
+    } else {
+      nk <- priork
+    }
+  
+    partition <- cutree(hcdata, nk)
+
+    CompleteData <- data
+    newCol <- K + 1
+    CompleteData[, newCol] <- partition
+    names(CompleteData)[newCol] <- "ClassAux"
+  
+    setOfClasses <- as.numeric(levels(as.factor(partition)))
+    imputationTable <- data.frame(row.names = setOfClasses)
+    p <- 1
+  
+    for (k in colsMiss) {
+       rowsWithFullValues <- !is.na(CompleteData[, k])
+    
+       if (is.numeric(CompleteData[, k])) {
+          imputingValues <- aggregate(CompleteData[rowsWithFullValues, k], by = list(partition[rowsWithFullValues]), FUN = mean)
+       } else {
+          imputingValues <- aggregate(CompleteData[rowsWithFullValues, k], by = list(partition[rowsWithFullValues]), FUN = Mode)
+       }
+    
+       for (c in setOfClasses) {
+          CompleteData[is.na(CompleteData[, k]) & partition == c, k] <- imputingValues[c, 2]
+       }
+    
+       imputationTable[, p] <- imputingValues[, 2]
+       names(imputationTable)[p] <- names(data)[k]
+       p <- p + 1
+    }
+    
+    rownames(imputationTable) <- paste0("c", 1:nk)
+    out <- new.env()
+    out$imputedData <- CompleteData
+    out$imputation <- imputationTable
+  }
+  return(out)
+}
+```
+
+Ahora la aplicamos. Como tiene un peso computacional demasiado grande, probamos con una muestra de 5000 filas.
+
+```{r}
+library(cluster)
+library(StatMatch)
+
+set.seed(123)
+total_sub <- total %>% sample_n(5000)
+
+total_mimmi_model <- total_sub %>%
+  mutate(across(all_of(varCat), as.factor)) %>%
+  select(-ID)
+
+res_mimmi <- MiMMi(as.data.frame(total_mimmi_model), priork = 3)
+
+completeData_mimmi <- res_mimmi$imputedData
+completeData_mimmi$ID <- total_sub$ID
+```
+
+```{r}
+for (var in varNum) {
+  # Solo graficamos si la muestra original tenía algún NA
+  if (sum(is.na(total_sub[[var]])) > 0) {
+    
+    df_num <- data.frame(
+      Original = total_sub[[var]],
+      Imputado = completeData_mimmi[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Valor")
+    
+    p_num <- ggplot(df_num, aes(x = Valor, fill = Estado)) +
+      geom_density(alpha = 0.4) +
+      labs(title = paste("Densidad MiMMi:", var), x = var, y = "Densidad") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue"))
+    
+    print(p_num)
+  }
+}
+```
+
+```{r}
+for (var in varCat) {
+  # Excluimos el ID y solo graficamos si la muestra tenía NAs
+  if (var != "ID" && sum(is.na(total_sub[[var]])) > 0) {
+    
+    df_cat <- data.frame(
+      Original = total_sub[[var]],
+      Imputado = completeData_mimmi[[var]]
+    ) %>% pivot_longer(cols = everything(), names_to = "Estado", values_to = "Categoria") %>%
+      filter(!is.na(Categoria))
+    
+    p_cat <- ggplot(df_cat, aes(x = Categoria, fill = Estado)) +
+      geom_bar(position = "dodge") +
+      labs(title = paste("Distribución MiMMi:", var), x = var, y = "Frecuencia") +
+      theme_minimal() +
+      scale_fill_manual(values = c("red", "blue")) +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1))
+    
+    print(p_cat)
+  }
+}
+```
+
+El que mejores resultados da es MICE.

@@ -19,7 +19,6 @@ library(ggcorrplot)
 install.packages("esquisse")
 library(esquisse)
 
-
 # 2- Neteja de les dades
 install.packages("dlookr")
 library(dlookr)
@@ -39,3 +38,15 @@ library(naniar)
 
 #install.packages("visdat")
 library(visdat)
+
+#install.packages("mice")
+library(mice)
+
+#install.packages("missForest")
+library(missForest)
+
+#install.packages("cluster")
+library(cluster)
+
+#install.packages("StatMatch")
+library(StatMatch)
