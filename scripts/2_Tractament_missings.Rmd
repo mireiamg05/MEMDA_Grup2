@@ -418,4 +418,6 @@ for (var in varCat) {
 }
 ```
 
+Vemos que algunos picos no coinciden.
+
 El que mejores resultados da es MICE.
