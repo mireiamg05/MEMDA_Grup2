@@ -214,15 +214,22 @@ A partir de esta tabla podemos observar como el método Mahalanobis robusto dete
 
 Este método compara la densidad de un punto con la densidad de sus vecinos. 
 
+**Otra versión de LOF**
 ```{r}
-library(DMwR2)
-library(dplyr)
+library(dbscan)
+scores_lof <- lof(total_numeric, minPts = 5)
+total_imputat$lof_score <- scores_lof
 
-outlier.scores <- lofactor(dades[, c("DC", "temp", "RH")], k = 5)
-par(mfrow=c(1,1))
-plot(density(outlier.scores))
-outlier.scores
-outliers <- order(outlier.scores, decreasing=T)
-outliers <- order(outlier.scores, decreasing=T)[1:5]
+plot(density(total_imputat$lof_score), main = "Densidad del LOF score", xlim=c(0,3))
+```
+
+
+## Isolation Forest
+```{r}
+### Cargamos las librerias necesarias
+library(solitude)   # Modelo isolation forest
+library(MLmetrics)
+
+
 ```
 
