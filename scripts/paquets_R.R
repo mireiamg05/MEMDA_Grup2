@@ -34,6 +34,9 @@ install.packages("MVN")
 
 install.packages("chemometrics")
 
+install.packages("DMwR2")
+library(DMwR2)
+
 
 # 4- Missings
 #install.packages("naniar")
