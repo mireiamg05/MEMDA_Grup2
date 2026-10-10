@@ -420,4 +420,9 @@ for (var in varCat) {
 
 Vemos que algunos picos no coinciden.
 
-El que mejores resultados da es MICE.
+El que mejores resultados da es MICE. Por eso exportaremos las imputaciones obtenidas por este método para poder usar los datos en la detección y tratamiento de los outliers y los pasos siguientes del análisis.
+
+```{r}
+write_csv(completeData_mice, file=here("data","total_imputat_mice.csv"))
+```
+
