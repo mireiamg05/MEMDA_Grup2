@@ -177,10 +177,10 @@ Miraremos cuáles son los valores de la base de datos que quedan por encima del 
 cutoff <- qchisq(p = 0.99, df = ncol(total_numeric))
 total_imputat[distancia_mahalanobis>cutoff, ] #filas con valores que podrían ser outliers
 
-# Guardamos la distancia de Mahalanobis en la base de datos y variable binaria que indica si es outlier o no en función de este criterio
-total_imputat$distancia_mahalanobis <- distancia_mahalanobis
-total_imputat$outlier_mahalanobis <- 0
-total_imputat$outlier_mahalanobis[total_imputat$distancia_mahalanobis>cutoff] <- 1
+# Guardamos la distancia de Mahalanobis en una nueva base de datos y variable binaria que indica si es outlier o no en función de este criterio
+outliers <- total_imputat
+outliers$distancia_mahalanobis <- distancia_mahalanobis
+outliers$outlier_mahalanobis <- ifelse(outliers$distancia_mahalanobis > cutoff, 1,0) #variable indicadora de si es outlier según el criterio Mahalanobis
 
 ```
 
@@ -192,20 +192,19 @@ hist(distancia_mahalanobis, main = "Histograma de la distancia Mahalanobis")
 
 ## Mahalanobis robust
 ```{r}
+set.seed(123)
 library(chemometrics)
 
 dis <- chemometrics::Moutlier(total_numeric, quantile = 0.99, plot = TRUE)
 
-total_imputat$distancia_mahalanobis_robusto <- dis$rd # asignamos los valores de la distancia robusta de Mahalanobis
-
-total_imputat$outlier_mahalanobis_robusto <- 0
-total_imputat$outlier_mahalanobis_robusto[total_imputat$distancia_mahalanobis_robusto>dis$cutoff] <- 1 # Asignamos 1 a las distancias de Mahalanobis que sean mayores que el cutoff
+outliers$distancia_mahalanobis_robusto <- dis$rd # asignamos los valores de la distancia robusta de Mahalanobis
+outliers$outlier_mahalanobis_robusto <- ifelse(outliers$distancia_mahalanobis_robusto > dis$cutoff, 1,0) # Asignamos 1 a las distancias de Mahalanobis que sean mayores que el cutoff
 ```
 
 Podemos hacer una tabla que indique la comparación de los valores detectados por el método Mahalanobis clásico y por el método Mahalanobis robusto.
 
 ```{r}
-table(total_imputat[,c("outlier_mahalanobis","outlier_mahalanobis_robusto")])
+table(outliers[,c("outlier_mahalanobis","outlier_mahalanobis_robusto")])
 ```
 
 A partir de esta tabla podemos observar como el método Mahalanobis robusto detecta todos los outliers detectados por el criterio de Mahalanobis clásico y otros posibles outliers que el clásico no detecta.
@@ -215,12 +214,17 @@ A partir de esta tabla podemos observar como el método Mahalanobis robusto dete
 Este método compara la densidad de un punto con la densidad de sus vecinos. 
 
 **Otra versión de LOF**
+Hemos utilizado la versión de LOF dentro de la librería dbscan debido a que la librería DMwR2 es antigua y no compatible con la versión de R actual y la librería Rlof no es capaz de aplicar LOF con una base de datos tan grande.
+
 ```{r}
 library(dbscan)
 scores_lof <- lof(total_numeric, minPts = 5)
-total_imputat$lof_score <- scores_lof
+outliers$lof_score <- scores_lof
 
-plot(density(total_imputat$lof_score), main = "Densidad del LOF score", xlim=c(0,3))
+plot(density(outliers$lof_score), main = "Densidad del LOF score", xlim=c(0,3))
+
+cutoff_lof <- quantile(scores_lof, probs=0.99) # cutoff en el percentil 99%
+outliers$outlier_lof <- ifelse(scores_lof > cutoff_lof, 1,0) #variable indicadora de si es outlier según el criterio LOF
 ```
 
 
@@ -230,6 +234,40 @@ plot(density(total_imputat$lof_score), main = "Densidad del LOF score", xlim=c(0
 library(solitude)   # Modelo isolation forest
 library(MLmetrics)
 
+isoforest <- isolationForest$new(
+  sample_size = as.integer(nrow(total_imputat)/2),
+  num_trees   = 500, 
+  replace     = TRUE,
+  seed        = 123
+)
 
+total_isolation_forest <- total_imputat %>% select(c(-ID, -origen)) #eliminamos las variables ID, origen.
+isoforest$fit(dataset = total_isolation_forest)
+```
+
+Ahora vamos a realizar las predicciones
+```{r}
+predicciones <- isoforest$predict(
+  data = total_isolation_forest
+)
+head(predicciones)
+
+cutoff <- quantile(predicciones$anomaly_score, probs = 0.99)
+
+outliers$isolation_forest <- predicciones$anomaly_score
+outliers$outlier_isolation_forest <- ifelse(outliers$isolation_forest>cutoff,1,0)
+```
+
+A continuación comparamos los resultados obtenidos por cada uno de los criterios: Mahalanobis robusto, LOF y Isolation Forest. Establiremos el criterio siguiente:
+
+- Si son outliers en los 3 casos -> Outlier grave (hace falta revisarlo para saber como tratarlo)
+
+- Si son outliers en 2 casos --> Outlier leve (podemos revisarlo)
+
+- Si son outliers solo en 1 caso --> Puede que no sea outlier y sea casualidad
+
+```{r}
+library(kableExtra)
+outliers %>% filter( (outlier_mahalanobis_robusto + outlier_lof + outlier_isolation_forest)==3)
 ```
 
