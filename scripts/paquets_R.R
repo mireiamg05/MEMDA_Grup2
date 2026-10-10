@@ -32,6 +32,9 @@ library(mvoutlier)
 
 install.packages("MVN")
 
+install.packages("chemometrics")
+
+
 # 4- Missings
 #install.packages("naniar")
 library(naniar)
