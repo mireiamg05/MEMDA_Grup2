@@ -13,17 +13,15 @@ knitr::opts_chunk$set(echo = TRUE)
 ```{r, warning=F}
 library(tidyverse)
 library(here)
-test <- read_csv(here("data", "test.csv"))
-train <- read_csv(here("data", "train.csv"))
-total <- read_csv(here("data", "total.csv"))
+total_imputat <- read_csv(here("data", "total_imputat_mice.csv"))
 
-clases <- sapply(total, class)
+clases <- sapply(total_imputat, class)
 varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
 varCat <- names(clases)[which(clases %in% c("character", "factor"))]
 
 # Passar variables categòriques a factor
 var_factor <- varCat[varCat!="ID"]
-total[var_factor] <- lapply(total[var_factor],factor)
+total_imputat[var_factor] <- lapply(total_imputat[var_factor],factor)
 ```
 
 # Neteja de les dades
@@ -31,21 +29,22 @@ total[var_factor] <- lapply(total[var_factor],factor)
 ## Neteja de les dades a nivell de variable
 ```{r}
 library(dlookr)
-dlookr::diagnose(total)
+dlookr::diagnose(total_imputat)
 ```
-Vemos que las variables ID, marriage_number, child_before_marriage, years_married y origen están 100% completas. Todas las otras variables tienen exactamente 2700 valores nulos cada una (6% del total).
+
+Podemos observar que en estar trabajando con la base de datos imputada mediante el método MICE ya no tenemos missings en ninguna de las variables.
 
 ## Observacions duplicades o irrellevants
 ```{r}
-head(overview(total), n = 9)
+head(overview(total_imputat), n = 9)
 ```
-Vemos que no hay observaciones duplicadas, por lo tanto, no hace falta aplicar ningun filtro de eliminación de filas duplicadas
+Vemos que no hay observaciones duplicadas, por lo tanto, no hace falta aplicar ningún filtro de eliminación de filas duplicadas
 
 # Outliers
 A partir de estas tablas podemos ver un resumen de los datos de las variables numéricas y de las categóricas.
 ```{r}
-diagnose_numeric(total)
-diagnose_category(total)
+diagnose_numeric(total_imputat)
+diagnose_category(total_imputat)
 ```
 A simple vista no se ven errores, todos los valores se encuentran dentro de los parámetros lógicos para cada variable. Mantenemos todas las observaciones, de momento.
 
@@ -55,7 +54,7 @@ A simple vista no se ven errores, todos los valores se encuentran dentro de los 
 En primer lugar observamos los valores máximos y mínimos de cada variable numérica, para saber el rango de los datos y ver si existe algún valor extraño.
 ```{r}
 for(var in varNum) {
-  x <- total[[var]]
+  x <- total_imputat[[var]]
   cat("var. ", var, ": \n\t min: ", min(x, na.rm = T), "\n\t max: ", max(x, na.rm=T), "\n")
 }
 ```
@@ -87,7 +86,7 @@ IQROutlier <- function(variable, rmnas = TRUE) {
 
 outliers_IQR <- list()
 for(var in varNum){
-  outliers_IQR[[var]] <- IQROutlier(total[[var]])
+  outliers_IQR[[var]] <- IQROutlier(total_imputat[[var]])
 }
 
 ```
@@ -100,7 +99,7 @@ Las variables financial_stress, criticism, defensiveness i repair_attempt_succes
 library(ggplot2)
 for (var in varNum) {
   
-  boxp <- ggplot(total, aes(y = .data[[var]])) + 
+  boxp <- ggplot(total_imputat, aes(y = .data[[var]])) + 
     geom_boxplot(outlier.colour = "red", outlier.shape = 8,
                  outlier.size = 1, na.rm = TRUE) +
     ggtitle(paste("Boxplot de", var)) +
@@ -116,7 +115,7 @@ for (var in varNum) {
 
 ```{r}
 for(var in varNum){
- valorEscalado <- as.vector(scale(total[, var]))
+ valorEscalado <- as.vector(scale(total_imputat[, var]))
  hist(valorEscalado, main=paste("Histograma de ",var)) 
  
  grafic <- ggplot(data.frame(valor = valorEscalado), aes(x = valor)) +
@@ -136,7 +135,7 @@ for(var in varNum){
 ```{r}
 # Mirar errors
 library(mvoutlier)
-total_numeric <- total[,varNum]; Y <- as.matrix(total_numeric)
+total_numeric <- total_imputat[,varNum]; Y <- as.matrix(total_numeric)
 distances <- dd.plot(Y,quan=1/2, alpha=0.025)
 
 head(distances$md.cla)
@@ -148,13 +147,15 @@ head(distances$md.rob)
 par(mfrow=c(1, 1))
 library(MVN)
 
+# Calculamos una muestra aleatoria debido a que por el tamaño no se puede aplicar con todos los datos en superar la memoria disponible
 
-numericas_sin_na <- na.omit(total_numeric) # Variables sin NA y numéricas
+set.seed(123)
+muestra_total_numeric <- total_numeric[sample(nrow(total_numeric), 5000),]
 
-mvnoutliers <- mvn(data = numericas_sin_na, mvn_test = "mardia", 
-                   univariate_test = "AD", 
-              multivariate_outlier_method = "adj",
-              show_new_data = TRUE)
+mvnoutliers <- mvn(data = muestra_total_numeric, mvn_test = "mardia", 
+                   univariate_test = "AD", multivariate_outlier_method = "adj", 
+                   show_new_data = TRUE)
+
 head(summary(mvnoutliers, select = "outliers"))
 
 head(summary(mvnoutliers, select = "new_data"))
@@ -162,10 +163,52 @@ head(summary(mvnoutliers, select = "new_data"))
 head(summary(mvnoutliers, select = "mvn"))
 ```
 
+A partir de los resultados podemos observar distintas tablas correspondientes a tests de normalidad y detección de valores outliers, entre otros.
+
 ### Mahalanobis
 
 ```{r}
 distancia_mahalanobis <- mahalanobis(total_numeric, colMeans(total_numeric), cov(total_numeric))
-plot(density(distancia_mahalanobis, na.rm = T))
+plot(density(distancia_mahalanobis), main = "Densidad de la distancia de Mahalanobis")
 ```
+Miraremos cuáles son los valores de la base de datos que quedan por encima del 99% de la distribución $\chi^2$.
+
+```{r}
+cutoff <- qchisq(p = 0.99, df = ncol(total_numeric))
+total_imputat[distancia_mahalanobis>cutoff, ] #filas con valores que podrían ser outliers
+
+# Guardamos la distancia de Mahalanobis en la base de datos y variable binaria que indica si es outlier o no en función de este criterio
+total_imputat$distancia_mahalanobis <- distancia_mahalanobis
+total_imputat$outlier_mahalanobis <- 0
+total_imputat$outlier_mahalanobis[total_imputat$distancia_mahalanobis>cutoff] <- 1
+
+```
+
+```{r}
+par(mfrow=c(1,1))
+hist(distancia_mahalanobis, main = "Histograma de la distancia Mahalanobis")
+
+```
+
+## Mahalanobis robust
+```{r}
+library(chemometrics)
+
+dis <- chemometrics::Moutlier(total_numeric, quantile = 0.99, plot = TRUE)
+
+total_imputat$distancia_mahalanobis_robusto <- dis$rd # asignamos los valores de la distancia robusta de Mahalanobis
+
+total_imputat$outlier_mahalanobis_robusto <- 0
+total_imputat$outlier_mahalanobis_robusto[total_imputat$distancia_mahalanobis_robusto>dis$cutoff] <- 1 # Asignamos 1 a las distancias de Mahalanobis que sean mayores que el cutoff
+```
+
+Podemos hacer una tabla que indique la comparación de los valores detectados por el método Mahalanobis clásico y por el método Mahalanobis robusto.
+
+```{r}
+table(total_imputat[,c("outlier_mahalanobis","outlier_mahalanobis_robusto")])
+```
+
+A partir de esta tabla podemos observar como el método Mahalanobis robusto detecta todos los outliers detectados por el criterio de Mahalanobis clásico y otros posibles outliers que el clásico no detecta.
+
+
 
