@@ -34,8 +34,18 @@ install.packages("MVN")
 
 install.packages("chemometrics")
 
-install.packages("DMwR2")
-library(DMwR2)
+install.packages("Rlof")
+library(Rlof)
+
+install.packages("dbscan")
+library(dbscan)
+
+install.packages("solitude")
+library(solitude)
+
+install.packages("MLmetrics")
+library(MLmetrics)
+
 
 
 # 4- Missings
