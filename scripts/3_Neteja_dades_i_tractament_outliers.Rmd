@@ -210,5 +210,19 @@ table(total_imputat[,c("outlier_mahalanobis","outlier_mahalanobis_robusto")])
 
 A partir de esta tabla podemos observar como el método Mahalanobis robusto detecta todos los outliers detectados por el criterio de Mahalanobis clásico y otros posibles outliers que el clásico no detecta.
 
+## Local Outlier Factor (LOF)
 
+Este método compara la densidad de un punto con la densidad de sus vecinos. 
+
+```{r}
+library(DMwR2)
+library(dplyr)
+
+outlier.scores <- lofactor(dades[, c("DC", "temp", "RH")], k = 5)
+par(mfrow=c(1,1))
+plot(density(outlier.scores))
+outlier.scores
+outliers <- order(outlier.scores, decreasing=T)
+outliers <- order(outlier.scores, decreasing=T)[1:5]
+```
 
