@@ -269,5 +269,21 @@ A continuación comparamos los resultados obtenidos por cada uno de los criterio
 ```{r}
 library(kableExtra)
 outliers %>% filter( (outlier_mahalanobis_robusto + outlier_lof + outlier_isolation_forest)==3)
+
+id_outliers_detectados <- outliers %>% filter( (outlier_mahalanobis_robusto + outlier_lof + outlier_isolation_forest)==3) %>% select(ID)
+
 ```
+
+**Decisión del tratamiento de los outliers**
+
+Para la detección de los outliers hemos aplicado 3 criterios distintos: Mahalanobis robusto, LOF y Isolation Forest. Hemos podido ver como hay 15 observaciones detectadas outliers por los tres métodos, que nos da una mayor seguridad que se trata de outliers. Para que no distorsionen los cálculos de los modelos futuros se ha decidido eliminar estas observaciones.
+
+```{r}
+total_sin_outliers <- total_imputat %>% filter(!ID %in% id_outliers_detectados)
+
+write_csv(total_sin_outliers, here("data", "total_sin_outliers.csv"))
+```
+
+
+
 
