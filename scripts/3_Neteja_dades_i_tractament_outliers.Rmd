@@ -9,7 +9,6 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 # Importar les dades
-
 ```{r, warning=F}
 library(tidyverse)
 library(here)
@@ -110,9 +109,7 @@ for (var in varNum) {
 
 ```
 
-
 ### Z-score
-
 ```{r}
 for(var in varNum){
  valorEscalado <- as.vector(scale(total_imputat[, var]))
@@ -131,7 +128,6 @@ for(var in varNum){
 ## Multivariante
 
 ### Cas general
-
 ```{r}
 # Mirar errors
 library(mvoutlier)
@@ -166,13 +162,11 @@ head(summary(mvnoutliers, select = "mvn"))
 A partir de los resultados podemos observar distintas tablas correspondientes a tests de normalidad y detección de valores outliers, entre otros.
 
 ### Mahalanobis
-
 ```{r}
 distancia_mahalanobis <- mahalanobis(total_numeric, colMeans(total_numeric), cov(total_numeric))
 plot(density(distancia_mahalanobis), main = "Densidad de la distancia de Mahalanobis")
 ```
 Miraremos cuáles son los valores de la base de datos que quedan por encima del 99% de la distribución $\chi^2$.
-
 ```{r}
 cutoff <- qchisq(p = 0.99, df = ncol(total_numeric))
 total_imputat[distancia_mahalanobis>cutoff, ] #filas con valores que podrían ser outliers
@@ -187,7 +181,6 @@ outliers$outlier_mahalanobis <- ifelse(outliers$distancia_mahalanobis > cutoff, 
 ```{r}
 par(mfrow=c(1,1))
 hist(distancia_mahalanobis, main = "Histograma de la distancia Mahalanobis")
-
 ```
 
 ## Mahalanobis robust
@@ -202,20 +195,16 @@ outliers$outlier_mahalanobis_robusto <- ifelse(outliers$distancia_mahalanobis_ro
 ```
 
 Podemos hacer una tabla que indique la comparación de los valores detectados por el método Mahalanobis clásico y por el método Mahalanobis robusto.
-
 ```{r}
 table(outliers[,c("outlier_mahalanobis","outlier_mahalanobis_robusto")])
 ```
-
 A partir de esta tabla podemos observar como el método Mahalanobis robusto detecta todos los outliers detectados por el criterio de Mahalanobis clásico y otros posibles outliers que el clásico no detecta.
 
 ## Local Outlier Factor (LOF)
-
 Este método compara la densidad de un punto con la densidad de sus vecinos. 
 
 **Otra versión de LOF**
 Hemos utilizado la versión de LOF dentro de la librería dbscan debido a que la librería DMwR2 es antigua y no compatible con la versión de R actual y la librería Rlof no es capaz de aplicar LOF con una base de datos tan grande.
-
 ```{r}
 library(dbscan)
 scores_lof <- lof(total_numeric, minPts = 5)
@@ -226,7 +215,6 @@ plot(density(outliers$lof_score), main = "Densidad del LOF score", xlim=c(0,3))
 cutoff_lof <- quantile(scores_lof, probs=0.99) # cutoff en el percentil 99%
 outliers$outlier_lof <- ifelse(scores_lof > cutoff_lof, 1,0) #variable indicadora de si es outlier según el criterio LOF
 ```
-
 
 ## Isolation Forest
 ```{r}
@@ -271,16 +259,36 @@ library(kableExtra)
 outliers %>% filter( (outlier_mahalanobis_robusto + outlier_lof + outlier_isolation_forest)==3)
 
 id_outliers_detectados <- outliers %>% filter( (outlier_mahalanobis_robusto + outlier_lof + outlier_isolation_forest)==3) %>% select(ID)
-
 ```
 
 **Decisión del tratamiento de los outliers**
+Para la detección de los outliers hemos aplicado 3 criterios distintos: Mahalanobis robusto, LOF y Isolation Forest. Hemos podido ver como hay 15 observaciones detectadas outliers por los tres métodos, que nos da una mayor seguridad que se pueden tratar de outliers. 
+Analizandolos de manera individual  hemos decidido tomar como outliers:
 
-Para la detección de los outliers hemos aplicado 3 criterios distintos: Mahalanobis robusto, LOF y Isolation Forest. Hemos podido ver como hay 15 observaciones detectadas outliers por los tres métodos, que nos da una mayor seguridad que se trata de outliers. Para que no distorsionen los cálculos de los modelos futuros se ha decidido eliminar estas observaciones.
+- MARRIAGE_28798669: Los ingresos del hogar son de 168000usd (por encima del 3Q) teniendo un nivel educativo menor que secundaria y sin que estén trabajando los dos de la pareja. Defensiveness es exactamete 0.0 y llevan casados 52.3 años (muy por encima del 3Q) con un positive_negative_ratio de 1.68 (por debajo del 1Q).
 
+- MARRIAGE_55822967: Tercer matrimonio a los 40 años. Los ingresos del hogar son 382300 (muy por encima del Q3)	sin que estén los dos de la pareja trabajando. Stonewalling de exactamente 0.0.
+
+- MARRIAGE_98285570: Repair_attempt_success 10 y positive_negative_ratio 20 (el máximo en los 2 casos). Contempt 6.5 (por encima del Q3, 4.8).
+
+-	MARRIAGE_83929884: Age_gap_years 10 (muy por encima del 3Q, 4). Repair_attempt_success 2.9  (menor que 1Q) teniendo criticism de exactamente 0.0 y defensiveness 1.7 (bastante por debajo del 3Q, 3.3).
+
+- MARRIAGE_68522334: Age_gap_years 11 (muy por encima del 3Q, 4). Household_income_usd 240600usd (por encima del 3Q) con un estrés de 5.4 (por encima de la media) y solo está trabajando uno de la pareja. Repair_attempt_success 0.6 (muy por debajo del 3Q, 4.1).
+
+- MARRIAGE_14599219: Age_at_marriage 68 (el máximo). Contempt 0.4 y defensiveness 8.0.
+
+- MARRIAGE_79078800: Age_at_marriage 16 (el mínimo) y child_before_marriage Sí. Nivel bajo de criticism, contempt, defensiveness y stonewalling pero repair_attempt_success 3.7 (por debajo 3Q).
+
+- MARRIAGE_10266600: Segundo matrimonio con 22 años. Household_income_usd de 278100usd (bastante por encima 3Q), con un estrés financiero de 5.1 y solo trabaja uno de la pareja. Contempt y stonewalling de exactamente 0.0.
+
+- MARRIAGE_67514201: conflict_frequency_weekly 11 (muy por encima del 3Q, 4) con repair_attempt_success 1.7 (bastante por debajo 1Q, 4.1). Criticism, contempt, defensiveness y stonewalling por encima 3Q. También household_income_usd bastante alto (más del 3Q) y solo trabaja uno de la pareja.
+
+- MARRIAGE_69669449: Household_income_usd 598200usd (muy por encima del 3Q, 148400). También criticism 10.0 (máximo).
+
+Para que no distorsionen los cálculos de los modelos futuros se ha decidido eliminar estas observaciones.
 ```{r}
+# S'HA DE CANVIAR (ELIMINAR NOMÉS ELS QUE DECIDIM)
 total_sin_outliers <- total_imputat %>% filter(!ID %in% id_outliers_detectados)
-
 write_csv(total_sin_outliers, here("data", "total_sin_outliers.csv"))
 ```
 
