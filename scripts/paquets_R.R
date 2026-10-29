@@ -64,3 +64,7 @@ library(missForest)
 #install.packages("cluster") #install.packages("StatMatch")
 library(cluster)
 library(StatMatch)
+
+# 5- Feature Engineering
+#install.packages("XICOR")
+library(XICOR)

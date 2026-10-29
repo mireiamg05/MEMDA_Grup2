@@ -1,0 +1,95 @@
+---
+title: "4_Features_Enginineering"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(caret)
+library(corrplot)
+library(XICOR)
+library(vcd)
+library(here)
+library(randomForest)
+```
+
+# Importación del dataset sin outliers
+
+```{r}
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+```
+
+# Feature Engineering
+
+```{r}
+data_sin_id_origen <- total_sin_outliers %>% select(-ID, -origen)
+
+dummies_model <- dummyVars(" ~ .", data = data_sin_id_origen)
+
+total_dummies <- data.frame(predict(dummies_model, newdata = data_sin_id_origen))
+
+total_dummies$ID <- total_sin_outliers$ID
+total_dummies$origen <- total_sin_outliers$origen
+head(total_dummies)
+```
+
+Guardem el dataset nou:
+
+```{r}
+write_csv(total_dummies, here("data", "total_engineered.csv"))
+```
+
+# Feature Selection
+
+```{r}
+df_seleccion <- total_dummies %>% select(-ID, -origen)
+```
+
+
+## Feature Selection con Filtros
+
+### Filtro de Varianza Nula
+
+```{r}
+varianza <- nearZeroVar(df_seleccion, saveMetrics = TRUE)
+print(varianza %>% filter(nzv == TRUE)) 
+```
+Como no hay ninguna fila que tenga varianza casi nula significa que a partir de este filtro no se debe eliminar ninguna variable.
+
+
+### Matriz de correlación
+```{r}
+# Al estar todo en formato numérico/dummy, calculamos la matriz de correlación completa
+matriz_corr <- cor(df_seleccion, use = "complete.obs")
+
+# Identificar variables colineales con un límite alto/seguro (cutoff = 0.7)
+altas_correlaciones <- findCorrelation(matriz_corr, cutoff = 0.7, names = TRUE)
+
+print("Variables redundantes a eliminar por alta correlación (> 0.7):")
+print(altas_correlaciones)
+```
+Limpiamos el df_seleccion quitando las variables redundantes identificadas
+
+```{r}
+df_seleccion_limpio <- df_seleccion %>% 
+  select(-all_of(altas_correlaciones))
+```
+
+### Combinaciones Lineales
+
+```{r}
+df_na_omit <- na.omit(df_seleccion_limpio)
+combos <- findLinearCombos(df_na_omit)
+
+if(!is.null(combos$remove)) {
+  print("Variables a eliminar por combinaciones lineales exactas:")
+  print(colnames(df_na_omit)[combos$remove])
+  df_seleccion_limpio <- df_seleccion_limpio[, -combos$remove]
+}
+```
+
+
+
+
