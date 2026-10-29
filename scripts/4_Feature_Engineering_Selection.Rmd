@@ -1,5 +1,5 @@
 ---
-title: "4_Features_Enginineering"
+title: "4_Features_Engineering_Selection"
 output: html_document
 date: "`r Sys.Date()`"
 ---
@@ -48,8 +48,6 @@ df_seleccion <- total_dummies %>% select(-ID, -origen)
 ```
 
 
-## Feature Selection con Filtros
-
 ### Filtro de Varianza Nula
 
 ```{r}
@@ -90,6 +88,15 @@ if(!is.null(combos$remove)) {
 }
 ```
 
+Creamos finalmente el csv.
+
+```{r}
+total_engineered_selected <- df_seleccion_limpio
+total_engineered_selected$ID <- total_dummies$ID
+total_engineered_selected$origen <- total_dummies$origen
+
+write_csv(total_engineered_selected, here("data", "total_engineered_selected.csv"))
+```
 
 
 
