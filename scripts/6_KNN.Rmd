@@ -1,0 +1,202 @@
+---
+title: "6_Knn"
+author: "Laia de Cabanyes Gras"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías utilizadas
+```{r, warning=FALSE, message=FALSE}
+library(ISLR)
+library(vcd)
+library(caret)
+library(pROC) 
+library(here)
+library(tidyverse)
+```
+
+
+## Importación de los datos
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Total imputat MICE
+```{r}
+imputat_mice_train <- total_imputat_mice %>% filter(origen=="train") # seleccionamos datos train del total imputat mice
+imputat_mice_train <- imputat_mice_train %>% left_join(divorced_df, by = "ID") %>% select(-origen) # descartamos la variable origen y hacemos join con divorced mediante el ID
+imputat_mice_test <- total_imputat_mice %>% filter(origen=="test") %>% select(-origen) # seleccionamos datos test y descartamos la variable origen
+
+set.seed(123) # fijamos semilla
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) # hacemos muestra aleatoria tamaño 1/3 filas train
+train<-data.frame(imputat_mice_train[-muestra,]) # seleccionamos filas train que no estén dentro de la muestra aleatoria -> train
+test<-data.frame(imputat_mice_train[muestra,]) # seleccionamos filas train indicadas por la muestra aleatoria -> test
+#cl<-imputat_mice_train$divorced[-muestra]
+
+train_numeric <- train %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance, -ID) # seleccionamos las variables numericas para poderlas estandarizar
+test_numeric <- test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance, -ID) 
+
+# Estandarizamos
+preProcValues <- preProcess(train_numeric, method = c("center", "scale"))
+trainTransformed <- predict(preProcValues, train_numeric) 
+testTransformed <- predict(preProcValues, test_numeric)
+
+# Aplicamos kNN
+ctrl <- trainControl(
+  method = "repeatedcv",
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+
+knnModel <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  # Probamos todos los K impares del 1 al 25 para ver la tendencia completa
+  tuneGrid = data.frame(k = seq(1, 25, by = 2)) 
+)
+# Mostrar cuál fue el mejor K según el AUC-ROC
+print(knnModel)
+
+# Como la mejor k es 25 provamos con k más elevadas a ver si hay alguna mejor
+
+knnModel2 <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(25, 37, by = 2)) 
+)
+
+print(knnModel2)
+
+# La mejor k=37, provamos k más elevadas
+
+knnModel3 <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(39, 101, by = 2)) 
+)
+
+print(knnModel3)
+
+knnModel4 <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(101, 401, by = 30)) 
+)
+
+print(knnModel4)
+
+
+```
+
+```{r}
+predictions1<- predict(knnModel, newdata = testTransformed, type = "prob")
+
+
+
+# Curva ROC final en el set de prueba con el K óptimo seleccionado
+objeto_roc <- roc(
+  response = testTransformed$divorced, 
+  predictor = predictions1[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel$bestTune$k)
+)
+
+
+predictions4 <- predict(knnModel4, newdata = testTransformed, type = "prob")
+
+
+
+# Curva ROC final en el set de prueba con el K óptimo seleccionado
+objeto_roc <- roc(
+  response = testTransformed$divorced, 
+  predictor = predictions4[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel4$bestTune$k)
+)
+
+
+```
+
+```{r}
+imputat_mice_test_numeric <- imputat_mice_test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance)
+test_transf <- predict(preProcValues, imputat_mice_test_numeric)
+
+
+predictions <- predict(knnModel4, newdata = test_transf, type = "prob")
+predictions
+
+prediccions1 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
+head(prediccions1)
+
+write_csv(prediccions1, here("output/KNN", "prediccions1_k_311_mice_imputat.csv")) # ENTREGADO: score=0.81809
+```
+
+
+# FALTA PER EXECUTAR
+```{r}
+knnModel5 <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(281, 341, by = 2)) 
+)
+
+print(knnModel5)
+
+predictions5 <- predict(knnModel5, newdata = testTransformed, type = "prob")
+
+
+
+# Curva ROC final en el set de prueba con el K óptimo seleccionado
+objeto_roc <- roc(
+  response = testTransformed$divorced, 
+  predictor = predictions5[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel5$bestTune$k)
+)
+
+predictions <- predict(knnModel5, newdata = test_transf, type = "prob")
+predictions
+
+prediccions2 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
+head(prediccions1)
+
+write_csv(prediccions2, here("output/KNN", "prediccions2_k_x_mice_imputat.csv"))
+```
+
