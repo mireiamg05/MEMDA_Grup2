@@ -1,0 +1,197 @@
+---
+title: "5_Reglas_Asociativas"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(arules)
+library(arulesViz)
+library(FactoMineR)
+library(tidyverse)
+library(here)
+```
+
+# Reglas Asociativas
+
+Para las reglas de asociación se utilizó el conjunto total_imputat_mice, que conserva todas las observaciones imputadas y las variables categóricas originales. Se descartó total_engineered_selected porque su transformación en variables dummy y la eliminación de variables correlacionadas podrían excluir categorías relevantes y generar items redundantes, lo que dificultaría la interpretación de las reglas obtenidas mediante el algoritmo Apriori.
+```{r}
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+str(total_imputat_mice)
+```
+Como las variables numéricas deben convertirse a categóricas podemos graficarlas para ver aproximadamente donde debemos de hacer los cortes.
+
+```{r}
+total_imputat_mice %>%
+  select(where(is.numeric)) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "valor") %>%
+  ggplot(aes(x = valor)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "white") +
+  facet_wrap(~ variable, scales = "free", ncol = 4) +
+  theme_bw()
+```
+Se preparan los datos:
+
+```{r}
+# Para variables categóricas convertimos a factor
+df_ar <- total_imputat_mice %>%
+  select(-ID, -origen) %>%
+  mutate(across(where(is.character), as.factor))
+
+# Para variables numéricas discretizamos.
+vars_frecuencia <- c("criticism", "contempt", "defensiveness", "financial_stress",
+                     "stonewalling", "repair_attempt_success", "household_income_usd", "positive_negative_ratio")
+
+for (v in vars_frecuencia) {
+  df_ar[[v]] <- discretize(df_ar[[v]], method = "frequency", breaks = 3,
+                           labels = c("Bajo", "Medio", "Alto"))
+}
+
+# Variables que pueden tener los mismos cortes
+vars_conteo <- c("conflict_frequency_weekly", "shared_activities_weekly", "age_gap_years")
+
+for (v in vars_conteo) {
+  df_ar[[v]] <- cut(df_ar[[v]], breaks = c(-Inf, 1, 3, Inf),
+                    labels = c("0-1", "2-3", "4+"))
+}
+
+# Variables que requieren cortes propios
+df_ar$n_children <- cut(df_ar$n_children, breaks = c(-Inf, 0, 2, Inf),
+                        labels = c("0", "1-2", "3+"))
+df_ar$age_at_marriage <- cut(df_ar$age_at_marriage, breaks = c(-Inf, 25, 35, Inf),
+                             labels = c("<=25", "26-35", ">35"))
+df_ar$years_married <- cut(df_ar$years_married, breaks = c(-Inf, 5, 15, Inf),
+                           labels = c("<=5", "6-15", ">15"))
+
+
+str(df_ar)
+summary(df_ar)
+
+```
+Todas las variables son Factor y no hay ningun tramo que sea muy pequeño.
+
+Ahora ya podemos crear las transacciones.
+
+```{r}
+df_ar <- as.data.frame(df_ar)
+ttr <- as(df_ar, "transactions")
+ttr
+summary(ttr)
+```
+
+Podemos observar cuales son los items más frecuentes:
+
+```{r}
+itemFrequencyPlot(ttr, topN = 20, cex.names = 0.6)
+```
+
+Como podemos ver, child_before_marriage=No, premarital_counseling=No y marriage_number=Primer matrimonio son muy comunes, por lo que tendremos que ir con cuidado ya que al ser tan habituales muchas reglas tendrán como consecuente estos items.
+
+```{r}
+itemsets <- apriori(data = ttr,
+                    parameter = list(support = 0.1,
+                                     minlen = 1,
+                                     maxlen = 4,
+                                     target = "frequent itemset"))
+itemsets
+summary(itemsets)
+
+# Los 20 con más soporte
+inspect(head(sort(itemsets, by = "support", decreasing = TRUE), 20))
+
+# Solo los de 2 o más items (los de 1 item ya los ves en itemFrequency)
+itemsets_2 <- itemsets[size(itemsets) > 1]
+inspect(head(sort(itemsets_2, by = "support", decreasing = TRUE), 20))
+```
+Se han buscado los itemsets frecuentes con un soporte mínimo de 0.1 (4500 transacciones) y una longitud máxima de 4 items, lo que da un total de 3336 itemsets: 60 de tamaño 1, 921 de tamaño 2, 1511 de tamaño 3 y 844 de tamaño 4. 
+
+Los itemsets con mayor soporte están formados por las categorías más habituales de la muestra. Sus combinaciones también son muy frecuentes, pero esto se debe a que cada item ya lo es por separado, y no a una asociación entre ellos. Por tanto, el soporte por sí solo no basta para detectar relaciones de interés, y en las reglas se tendrá en cuenta también el *lift*.
+
+Con este soporte mínimo quedan fuera dos items poco frecuentes: `marriage_number=Tercer matrimonio` (5.2%) y `education_level=Menos que secundaria` (9.1%). Para incluirlos en el análisis habrá que reducir el soporte en la búsqueda de reglas. Para ello usaremos un soporte de 0.05.
+
+```{r}
+rules <- apriori(ttr, parameter = list(support = 0.05, confidence = 0.7,
+                                       minlen = 2, maxlen = 4))
+rules
+summary(rules)
+```
+
+```{r}
+rules <- rules[!is.redundant(rules)]
+rules
+
+rules_lift <- subset(rules, subset = lift > 1.2)
+rules_lift
+inspect(head(sort(rules_lift, by = "lift"), 10))
+```
+
+A partir de estas primeras reglas, se sacan las siguientes conclusiones:
+
+* Con soporte 0.05 y confianza 0.7 salen 16602 reglas, pero casi todas tienen lift muy cercano a 1 (mediana 1.001): su confianza alta se debe a que los consecuentes son items muy frecuentes, no a una asociación real.
+* Tras quitar las redundantes (4672) y filtrar por lift > 1.2 quedan 88 reglas. Las de mayor lift (1.27-1.29) tienen age_at_marriage=<=25 en el antecedente y marriage_number=Primer matrimonio como consecuente, con confianza de 0.955-0.969.
+* Es decir, casarse a los 25 años o antes se asocia con estar en el primer matrimonio. Es un resultado esperable, y como el consecuente aparece en el 75 % de las filas, el lift máximo posible es 1.33.
+* Las variables de dinámica de pareja no aparecen como consecuente con esta confianza, así que se repite el análisis con una confianza menor.
+
+```{r}
+rules2 <- apriori(ttr, parameter = list(support = 0.05, confidence = 0.3,
+                                        minlen = 2, maxlen = 3))
+rules2
+summary(rules2)
+
+rules2 <- rules2[!is.redundant(rules2)]
+rules2
+
+rules2_lift <- subset(rules2, subset = lift > 1.1)
+rules2_lift
+inspect(head(sort(rules2_lift, by = "lift"), 10))
+```
+
+* Bajar la confianza permite ver asociaciones más fuertes. Antes solo podían salir consecuentes muy frecuentes, y ahora el lift llega a 3.
+* La asociación más fuerte es entre casarse con más de 35 años y estar en un segundo matrimonio (lift 2.97, soporte 0.124). Se da en los dos sentidos, con confianza 0.59 y 0.63. Es coherente con el resultado anterior, donde casarse a los 25 años o antes se asociaba con el primer matrimonio.
+* Los terceros items casi no aportan. Las reglas con cohabited_before=Sí, premarital_counseling=No o both_employed=Sí tienen prácticamente el mismo lift (2.97-3.02) y la misma confianza (0.59-0.63) que las de dos items.
+* También aparece una asociación socioeconómica: {education_level=Secundaria, financial_stress=Alto} => {household_income_usd=Bajo} (confianza 0.617, lift 1.85, soporte 0.067).
+* Asociación no es causalidad. Las reglas indican coocurrencia, y la relación entre edad y número de matrimonio tiene también un componente de orden temporal.
+
+Podemos eliminar las variables age_at_marriage y marriage_number para ver que información nueva tenemos.
+
+```{r}
+rules2_otras <- subset(rules2_lift,
+                       subset = !(items %pin% "age_at_marriage") &
+                                !(items %pin% "marriage_number"))
+rules2_otras
+inspect(head(sort(rules2_otras, by = "lift"), 15))
+```
+Ahora, eliminando la edad y el matrimonio obtenemos nuevas reglas:
+
+* Las reglas con más lift relacionan nivel de estudios e ingresos: menos estudios se asocian a ingresos bajos (Menos que secundaria, lift 1.70) y estudios universitarios a ingresos altos (lift 1.80).
+* También destaca la relación entre ingresos y estrés financiero: ingresos altos con estrés bajo e ingresos bajos con estrés alto (confianza 0.53-0.56, lift 1.65-1.70).
+* Las variables de dinámica de pareja (criticism, contempt, stonewalling, defensiveness...) aparecen como items adicionales, pero no cambian la confianza (da igual que sean Bajo o Alto), así que no muestran una asociación propia.
+
+Si nos fijamos solo en las variables que nos muestran las dinámicas de pareja:
+
+```{r}
+rules2_dinamica <- subset(rules2_otras,
+                          subset = !(items %pin% "household_income") &
+                                   !(items %pin% "financial_stress") &
+                                   !(items %pin% "education_level"))
+rules2_dinamica
+inspect(head(sort(rules2_dinamica, by = "lift"), 10))
+
+```
+Las conclusiones en este caso son:
+
+* Perfil de dinámica negativa: poca capacidad de reparación, pocas actividades compartidas, crítica o actitud defensiva altas y conflictos frecuentes tienden a darse juntos y se asocian a un ratio positivo/negativo bajo.
+* Perfil de dinámica positiva: poco desprecio o crítica junto con alta capacidad de reparación se asocian a un ratio alto (confianza 0.528, lift 1.58).
+
+### Conclusiones finales.
+
+Los resultados muestran que la confianza mínima influye bastante en las reglas obtenidas. Con una confianza de 0.7, la mayoría de las reglas tenían un lift cercano a 1, por lo que apenas mostraban asociaciones relevantes. Las pocas relaciones destacables vinculaban casarse a los 25 años o antes con estar en el primer matrimonio.
+
+Al reducir la confianza a 0.3 aparecieron asociaciones más interesantes. La más destacada fue la relación entre casarse después de los 35 años y estar en un segundo matrimonio, con un lift máximo de 3.02.
+
+Al excluir estas variables, se encontraron relaciones entre el nivel de estudios, los ingresos y el estrés financiero. En general, un nivel de estudios bajo se relaciona con ingresos menores, mientras que los estudios universitarios se asocian con ingresos más altos. También se observa que los ingresos bajos suelen ir acompañados de un mayor estrés financiero.
+
+Por otro lado, al centrarse en las variables de dinámica de pareja, se vio que las conductas negativas, como las críticas, la actitud defensiva y los conflictos frecuentes, tienden a aparecer juntas. En cambio, las conductas positivas también suelen relacionarse entre sí y con un ratio positivo/negativo más alto.
+
+En general, las asociaciones encontradas son moderadas, excepto la relación entre la edad al casarse y el número de matrimonio. Hay que tener en cuenta que estas reglas muestran relaciones entre variables, pero no implican causalidad. Además, los resultados dependen de cómo se hayan agrupado las variables numéricas y algunas asociaciones pueden ser redundantes, especialmente las relacionadas con el positive_negative_ratio, que podría estar construido a partir de otras variables analizadas. Por tanto, los resultados permiten identificar patrones interesantes, aunque deben interpretarse con cierta precaución.
