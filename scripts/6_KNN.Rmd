@@ -50,6 +50,10 @@ preProcValues <- preProcess(train_numeric, method = c("center", "scale"))
 trainTransformed <- predict(preProcValues, train_numeric) 
 testTransformed <- predict(preProcValues, test_numeric)
 
+
+imputat_mice_test_numeric <- imputat_mice_test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance)
+test_transf <- predict(preProcValues, imputat_mice_test_numeric)
+
 ctrl <- trainControl(
   method = "repeatedcv",
   repeats = 3,
@@ -151,8 +155,6 @@ objeto_roc <- roc(
 ```
 
 ```{r}
-imputat_mice_test_numeric <- imputat_mice_test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance)
-test_transf <- predict(preProcValues, imputat_mice_test_numeric)
 
 
 predictions <- predict(knnModel4, newdata = test_transf, type = "prob")
@@ -197,8 +199,8 @@ predictions <- predict(knnModel5, newdata = test_transf, type = "prob")
 predictions
 
 prediccions2 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
-head(prediccions1)
+head(prediccions2)
 
-write_csv(prediccions2, here("output/KNN", "prediccions2_k_x_mice_imputat.csv"))
+write_csv(prediccions2, here("output/KNN", "prediccions2_k_323_mice_imputat.csv"))
 ```
 
