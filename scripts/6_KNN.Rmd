@@ -31,10 +31,7 @@ total_engineered <- read_csv(here("data", "total_engineered.csv"))
 train_original <- read_csv(here("data", "train.csv"))
 divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
 divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
-```
 
-## Total imputat MICE
-```{r}
 imputat_mice_train <- total_imputat_mice %>% filter(origen=="train") # seleccionamos datos train del total imputat mice
 imputat_mice_train <- imputat_mice_train %>% left_join(divorced_df, by = "ID") %>% select(-origen) # descartamos la variable origen y hacemos join con divorced mediante el ID
 imputat_mice_test <- total_imputat_mice %>% filter(origen=="test") %>% select(-origen) # seleccionamos datos test y descartamos la variable origen
@@ -53,13 +50,18 @@ preProcValues <- preProcess(train_numeric, method = c("center", "scale"))
 trainTransformed <- predict(preProcValues, train_numeric) 
 testTransformed <- predict(preProcValues, test_numeric)
 
-# Aplicamos kNN
 ctrl <- trainControl(
   method = "repeatedcv",
   repeats = 3,
   classProbs = TRUE,
   summaryFunction = twoClassSummary
 )
+
+```
+
+## Total imputat MICE
+```{r}
+# Aplicamos kNN
 
 knnModel <- train(
   divorced ~ ., 
