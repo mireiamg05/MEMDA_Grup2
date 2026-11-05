@@ -75,6 +75,9 @@ ctrl <- trainControl(
 ```{r}
 # Aplicamos kNN
 
+# Fijamos semilla
+set.seed(123)
+
 knnModel <- train(
   divorced ~ ., 
   data = trainTransformed, 
@@ -155,6 +158,20 @@ objeto_roc <- roc(
   main = paste("Curva ROC - Mejor K =", knnModel4$bestTune$k)
 )
 
+# Ver si hay overfitting
+predictions_train <- predict(knnModel4, newdata = trainTransformed, type = "prob")
+
+objeto_roc <- roc(
+  response = trainTransformed$divorced, 
+  predictor = predictions_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel4$bestTune$k)
+)
+
+# No hay overfitting AUC en train y k=281 es 0.833 y en test es 0.822
 
 ```
 
@@ -166,11 +183,12 @@ predictions
 prediccions1 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
 head(prediccions1)
 
-write_csv(prediccions1, here("output/KNN", "prediccions1_k_311_mice_imputat.csv")) # ENTREGADO: score=0.81809
+write_csv(prediccions1, here("output/KNN", "prediccions1_k_281_mice_imputat.csv")) # ENTREGADO: 
 ```
 
 ### kNN total_imputat_mice (k més concreta)
 ```{r}
+set.seed(123)
 # Calculamos para los valores donde la k pasa de crecer a decrecer en knnModel4
 knnModel5 <- train(
   divorced ~ ., 
@@ -178,7 +196,7 @@ knnModel5 <- train(
   method = "knn", 
   trControl = ctrl,          
   metric = "ROC",            
-  tuneGrid = data.frame(k = seq(281, 341, by = 2)) 
+  tuneGrid = data.frame(k = seq(251, 311, by = 2)) 
 )
 
 print(knnModel5)
@@ -206,6 +224,7 @@ head(prediccions2)
 write_csv(prediccions2, here("output/KNN", "prediccions2_k_323_mice_imputat.csv"))  # ENTREGADO: score=0.81822
 ```
 
+# FALTA EXECUTAR
 ```{r}
 # Para la mejor k calculamos la curva ROC para ver si el modelo tiene sobreajuste o si es correcto
 predictions_train <- predict(knnModel5, newdata = trainTransformed, type = "prob")
