@@ -68,3 +68,14 @@ library(StatMatch)
 # 5- Feature Engineering
 #install.packages("XICOR")
 library(XICOR)
+
+# 6- Reglas Asociativas
+
+#install.packages("arules")
+library(arules)
+
+#install.packages("arulesViz")
+library(arulesViz)
+
+#install.packages("FactoMineR")
+library(FactoMineR)
