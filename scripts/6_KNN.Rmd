@@ -17,6 +17,8 @@ library(pROC)
 library(here)
 library(tidyverse)
 library(VIM)
+
+library(kknn)
 ```
 
 
@@ -183,7 +185,7 @@ predictions
 prediccions1 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
 head(prediccions1)
 
-write_csv(prediccions1, here("output/KNN", "prediccions1_k_281_mice_imputat.csv")) # ENTREGADO: 
+write_csv(prediccions1, here("output/KNN", "prediccions1_k_281_mice_imputat.csv")) # ENTREGADO
 ```
 
 ### kNN total_imputat_mice (k més concreta)
@@ -221,12 +223,11 @@ predictions
 prediccions2 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
 head(prediccions2)
 
-write_csv(prediccions2, here("output/KNN", "prediccions2_k_323_mice_imputat.csv"))  # ENTREGADO: score=0.81822
+write_csv(prediccions2, here("output/KNN", "prediccions2_k_285_mice_imputat.csv"))  # ENTREGADO
 ```
 
-# FALTA EXECUTAR
 ```{r}
-# Para la mejor k calculamos la curva ROC para ver si el modelo tiene sobreajuste o si es correcto
+# Para la mejor k calculamos la curva ROC para ver si el modelo tiene sobreajuste o si es correcto. No hay sobreajuste
 predictions_train <- predict(knnModel5, newdata = trainTransformed, type = "prob")
 
 objeto_roc <- roc(
@@ -240,4 +241,46 @@ objeto_roc <- roc(
 )
 ```
 
+```{r}
+train <- train %>% select(-ID)
+test <- test %>% select(-ID)
+
+kknn_modelo1 <- kknn(divorced ~ ., train=train, test=test, k=285, scale=T)
+
+
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = kknn_modelo1$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel5$bestTune$k)
+)
+
+
+# Hacemos test=train para comprovar que no haya overfitting, no hay. AUC en train es 0.863 y en test es 0.84
+kknn_modelo1_train <- kknn(divorced ~ ., train=train, test=train, k=285, scale=T)
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = kknn_modelo1_train$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel5$bestTune$k)
+)
+
+# Guardamos predicciones para data test
+test_mice <- imputat_mice_test %>% select(-ID)
+
+kknn_modelo1_test <- kknn(divorced ~ ., train=train, test=test_mice, k=285, scale=T)
+
+prediccions3 <- data.frame(ID=imputat_mice_test$ID, divorced=kknn_modelo1_test$prob[,"Sí"])
+
+write_csv(prediccions3, here("output/KNN", "prediccions3_kknn_k_285_mice_imputat.csv"))  # ENTREGADO
+
+```
 
