@@ -166,8 +166,6 @@ head(prediccions1)
 write_csv(prediccions1, here("output/KNN", "prediccions1_k_311_mice_imputat.csv")) # ENTREGADO: score=0.81809
 ```
 
-
-# FALTA PER EXECUTAR
 ```{r}
 knnModel5 <- train(
   divorced ~ ., 
@@ -201,6 +199,6 @@ predictions
 prediccions2 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
 head(prediccions2)
 
-write_csv(prediccions2, here("output/KNN", "prediccions2_k_323_mice_imputat.csv"))
+write_csv(prediccions2, here("output/KNN", "prediccions2_k_323_mice_imputat.csv"))  # ENTREGADO: score=0.81822
 ```
 
