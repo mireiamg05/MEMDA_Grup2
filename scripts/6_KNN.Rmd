@@ -283,4 +283,223 @@ prediccions3 <- data.frame(ID=imputat_mice_test$ID, divorced=kknn_modelo1_test$p
 write_csv(prediccions3, here("output/KNN", "prediccions3_kknn_k_285_mice_imputat.csv"))  # ENTREGADO
 
 ```
+# kNN total_sin_outliers (k más genérica)
+
+## Preparación de los datos
+```{r}
+# Convertimos
+clases <- sapply(total_sin_outliers, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_sin_outliers[,varCat] <- lapply(total_sin_outliers[,varCat],factor)
+
+sin_outliers_train <- total_sin_outliers %>% filter(origen=="train") 
+sin_outliers_train <- sin_outliers_train %>% left_join(divorced_df, by = "ID") %>% select(-origen)
+sin_outliers_test <- total_sin_outliers %>% filter(origen=="test") %>% select(-origen) 
+
+set.seed(123) # fijamos semilla
+muestra <- sample(1:nrow(sin_outliers_train), size = nrow(sin_outliers_train)/3) 
+train<-data.frame(sin_outliers_train[-muestra,]) 
+test<-data.frame(sin_outliers_train[muestra,]) 
+
+train_numeric <- train %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance, -ID) 
+test_numeric <- test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance, -ID) 
+
+# Estandarizamos
+preProcValues <- preProcess(train_numeric, method = c("center", "scale"))
+trainTransformed <- predict(preProcValues, train_numeric) 
+testTransformed <- predict(preProcValues, test_numeric)
+
+
+sin_outliers_test_numeric <- sin_outliers_test %>% select(-marriage_number, -education_level, -both_employed, -cohabited_before, -premarital_counseling, -child_before_marriage, -religious_attendance)
+test_transf <- predict(preProcValues, sin_outliers_test_numeric)
+
+ctrl <- trainControl(
+  method = "repeatedcv",
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+```
+
+## Aplicaciones kNN
+```{r}
+# Fijamos semilla
+set.seed(123)
+
+knnModel <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(1, 301, by = 50)) 
+)
+# Mostrar cuál fue el mejor K según el AUC-ROC
+print(knnModel)
+
+
+predictions1 <- predict(knnModel, newdata = testTransformed, type = "prob")
+
+
+# Curva ROC final en el set de prueba con el K óptimo seleccionado
+objeto_roc <- roc(
+  response = testTransformed$divorced, 
+  predictor = predictions1[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel$bestTune$k)
+)
+
+predictions <- predict(knnModel, newdata = test_transf, type = "prob")
+
+
+prediccions1 <- data.frame(ID=test_transf$ID, divorced=predictions$Sí)
+head(prediccions1)
+
+write_csv(prediccions1, here("output/KNN", "prediccions1_k_251_datos_sin_valores_mas_extremos.csv")) 
+
+# Para la mejor k calculamos la curva ROC para ver si el modelo tiene sobreajuste o si es correcto. El AUC train es 0.833 y el test es 0.822, por lo que no hay sobreajuste
+predictions_train <- predict(knnModel, newdata = trainTransformed, type = "prob")
+
+objeto_roc <- roc(
+  response = trainTransformed$divorced, 
+  predictor = predictions_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel$bestTune$k)
+)
+```
+
+# kNN total_sin_outliers (k más concreta)
+
+```{r}
+# Calculamos k entre 201 y 301, ya que es en el intervalo en el que se encuentra la k óptima
+set.seed(123)
+
+knnModel2 <- train(
+  divorced ~ ., 
+  data = trainTransformed, 
+  method = "knn", 
+  trControl = ctrl,          
+  metric = "ROC",            
+  tuneGrid = data.frame(k = seq(201, 301, by = 2)) 
+)
+# Mostrar cuál fue el mejor K según el AUC-ROC
+print(knnModel2)
+
+
+predictions2 <- predict(knnModel2, newdata = testTransformed, type = "prob")
+
+
+# Curva ROC final en el set de prueba con el K óptimo seleccionado
+objeto_roc <- roc(
+  response = testTransformed$divorced, 
+  predictor = predictions2[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel2$bestTune$k)
+) # AUC=0.822
+
+predictions2 <- predict(knnModel2, newdata = test_transf, type = "prob")
+
+
+prediccions2 <- data.frame(ID=test_transf$ID, divorced=predictions2$Sí)
+head(prediccions2)
+
+write_csv(prediccions2, here("output/KNN", "prediccions2_k_247_datos_sin_valores_mas_extremos.csv")) 
+
+# Para la mejor k calculamos la curva ROC para ver si el modelo tiene sobreajuste o si es correcto. El AUC train es 0.833 y el test es 0.822, por lo que no hay sobreajuste
+predictions_train <- predict(knnModel2, newdata = trainTransformed, type = "prob")
+
+objeto_roc <- roc(
+  response = trainTransformed$divorced, 
+  predictor = predictions_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC - Mejor K =", knnModel2$bestTune$k)
+) # AUC=0.833
+
+# No hay overfitting
+```
+
+```{r}
+train <- train %>% select(-ID)
+test <- test %>% select(-ID)
+
+kknn_modelo1 <- kknn(divorced ~ ., train=train, test=test, k=285, scale=T)
+
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = kknn_modelo1$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2
+) # AUC: 0.84
+
+
+# Hacemos test=train para comprovar que no haya overfitting, no hay. AUC en train es 0.863 y en test es 0.84
+kknn_modelo1_train <- kknn(divorced ~ ., train=train, test=train, k=285, scale=T)
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = kknn_modelo1_train$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2
+) # AUC: 0.863 
+
+# Guardamos predicciones para data test
+test_sin_valores_mas_extremos <- sin_outliers_test  %>% select(-ID)
+
+kknn_modelo1_test <- kknn(divorced ~ ., train=train, test=test_sin_valores_mas_extremos, k=285, scale=T)
+
+prediccions3 <- data.frame(ID=sin_outliers_test$ID, divorced=kknn_modelo1_test$prob[,"Sí"])
+
+write_csv(prediccions3, here("output/KNN", "prediccions3_kknn_k_285_datos_sin_valores_mas_extremos.csv")) 
+
+
+kknn_modelo2 <- kknn(divorced ~ ., train=train, test=test, k=247, scale=T)
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = kknn_modelo2$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2
+) # AUC: 0.839
+
+
+# Hacemos test=train para comprovar que no haya overfitting, no hay. AUC en train es 0.865 y en test es 0.839
+kknn_modelo2_train <- kknn(divorced ~ ., train=train, test=train, k=247, scale=T)
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = kknn_modelo2_train$prob[,"Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2
+) # AUC: 0.865
+
+# Guardamos predicciones para data test
+test_sin_valores_mas_extremos <- sin_outliers_test  %>% select(-ID)
+
+kknn_modelo2_test <- kknn(divorced ~ ., train=train, test=test_sin_valores_mas_extremos, k=247, scale=T)
+
+prediccions4 <- data.frame(ID=sin_outliers_test$ID, divorced=kknn_modelo2_test$prob[,"Sí"])
+
+write_csv(prediccions4, here("output/KNN", "prediccions4_kknn_k_247_datos_sin_valores_mas_extremos.csv")) 
+```
 
