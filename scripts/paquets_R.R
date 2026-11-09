@@ -79,3 +79,11 @@ library(arulesViz)
 
 #install.packages("FactoMineR")
 library(FactoMineR)
+
+
+# 7-Naive Bayesiano
+library(caret)
+library(e1071)
+library(naivebayes)
+library(klaR)
+library(pROC)
