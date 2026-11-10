@@ -503,3 +503,331 @@ prediccions4 <- data.frame(ID=sin_outliers_test$ID, divorced=kknn_modelo2_test$p
 write_csv(prediccions4, here("output/KNN", "prediccions4_kknn_k_247_datos_sin_valores_mas_extremos.csv")) 
 ```
 
+
+
+# total_engineered_selected
+
+## Preparación de los datos
+```{r}
+# Convertimos
+clases_eng <- sapply(total_engineered_selected, class)
+varCat_eng <- names(clases_eng)[which(clases_eng %in% c("character"))]
+total_engineered_selected[,varCat_eng] <- lapply(total_engineered_selected[,varCat_eng],factor)
+
+engineered_train <- total_engineered_selected %>% filter(origen=="train") 
+engineered_train <- engineered_train %>% left_join(divorced_df, by = "ID") %>% select(-origen)
+engineered_test <- total_engineered_selected %>% filter(origen=="test") %>% select(-origen) 
+
+set.seed(123) # fijamos semilla
+muestra_eng <- sample(1:nrow(engineered_train), size = nrow(engineered_train)/3) 
+train_eng <- data.frame(engineered_train[-muestra_eng,]) 
+test_eng <- data.frame(engineered_train[muestra_eng,]) 
+
+# Estandarizamos
+preProcValues_eng <- preProcess(train_eng, method = c("center", "scale"))
+trainTransformed_eng <- predict(preProcValues_eng, train_eng) 
+testTransformed_eng <- predict(preProcValues_eng, test_eng)
+
+ctrl <- trainControl(
+  method = "repeatedcv",
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+```
+
+
+```{r}
+# Traiem la columna ID per entrenar els models
+train_kknn <- train_eng %>% select(-ID)
+test_kknn <- test_eng %>% select(-ID)
+
+# 1. CERCA DE LA K ÒPTIMA (Basada en l'AUC-ROC al conjunt de validació)
+k_values <- seq(1, 301, by = 10)
+auc_results <- numeric(length(k_values))
+
+for (i in seq_along(k_values)) {
+  k_val <- k_values[i]
+  
+  # Entrenem model kknn per a la K actual
+  modelo_temp <- kknn(
+    formula = divorced ~ ., 
+    train = train_kknn, 
+    test = test_kknn, 
+    k = k_val, 
+    scale = TRUE
+  )
+  
+  # Calculem l'AUC al test intern
+  roc_temp <- roc(
+    response = test_kknn$divorced, 
+    predictor = modelo_temp$prob[, "Sí"], 
+    quiet = TRUE
+  )
+  
+  auc_results[i] <- auc(roc_temp)
+}
+
+# Creem un dataframe amb la cerca i determinem la millor K
+df_k_search <- data.frame(k = k_values, AUC = auc_results)
+millor_k <- df_k_search$k[which.max(df_k_search$AUC)]
+
+cat("La K òptima és:", millor_k, "amb un AUC de:", max(df_k_search$AUC), "\n")
+
+# Gràfic de cerca de la K
+plot(df_k_search$k, df_k_search$AUC, type = "b", col = "darkblue", pch = 19,
+     xlab = "Valor de K", ylab = "AUC ROC", 
+     main = paste("Cerca de K Òptima (Millor K =", millor_k, ")"))
+abline(v = millor_k, col = "red", lty = 2)
+
+
+# 2. AVALUACIÓ DEL MODEL AMB LA MILLOR K I COMPROVACIÓ D'OVERFITTING
+
+# Evaluació al conjunt de TEST intern
+kknn_optimo <- kknn(divorced ~ ., train = train_kknn, test = test_kknn, k = millor_k, scale = TRUE)
+
+objeto_roc_test <- roc(
+  response = test_kknn$divorced, 
+  predictor = kknn_optimo$prob[, "Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC Test - K =", millor_k)
+)
+
+# Avaluació al conjunt de TRAIN (per comprovar sobreajust)
+kknn_optimo_train <- kknn(divorced ~ ., train = train_kknn, test = train_kknn, k = millor_k, scale = TRUE)
+
+objeto_roc_train <- roc(
+  response = train_kknn$divorced, 
+  predictor = kknn_optimo_train$prob[, "Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC Train - K =", millor_k)
+)
+
+
+# 3. PREDICCIÓ SOBRE EL CONJUNT DE TEST REAL I EXPORTACIÓ
+engineered_test_kknn <- engineered_test %>% select(-ID)
+
+kknn_final_test <- kknn(
+  formula = divorced ~ ., 
+  train = train_kknn, 
+  test = engineered_test_kknn, 
+  k = millor_k, 
+  scale = TRUE
+)
+
+prediccions_engineered <- data.frame(
+  ID = engineered_test$ID, 
+  divorced = kknn_final_test$prob[, "Sí"]
+)
+
+head(prediccions_engineered)
+
+# Guardem el fitxer final de prediccions
+write_csv(prediccions_engineered, 
+  here("output/KNN", paste0("prediccions_engineered_kknn_k_301", millor_k, ".csv"))
+)
+# k optima = 301 amb AUC = 0.8344595
+# test = 0.834, train = 0.859 --> no hi ha overfitting
+
+
+# Provem amb k més grans
+# Ampliem el rang de cerca de K
+k_values <- seq(301, 701, by = 20)
+auc_results <- numeric(length(k_values))
+
+for (i in seq_along(k_values)) {
+  k_val <- k_values[i]
+  
+  modelo_temp <- kknn(
+    formula = divorced ~ ., 
+    train = train_kknn, 
+    test = test_kknn, 
+    k = k_val, 
+    scale = TRUE
+  )
+  
+  roc_temp <- roc(
+    response = test_kknn$divorced, 
+    predictor = modelo_temp$prob[, "Sí"], 
+    quiet = TRUE
+  )
+  
+  auc_results[i] <- auc(roc_temp)
+}
+
+df_k_search_upper <- data.frame(k = k_values, AUC = auc_results)
+millor_k_upper <- df_k_search_upper$k[which.max(df_k_search_upper$AUC)]
+
+cat("La nova K òptima és:", millor_k_upper, "amb un AUC de:", max(df_k_search_upper$AUC), "\n")
+# K optima = 701 amb AUC = 0.8348058 (pràcticament igual)
+```
+
+
+# total_engineered
+
+## Preparación de los datos
+```{r}
+# Convertimos
+clases_totaleng <- sapply(total_engineered, class)
+varCat_totaleng <- names(clases_totaleng)[which(clases_totaleng %in% c("character"))]
+total_engineered[,varCat_totaleng] <- lapply(total_engineered[,varCat_totaleng],factor)
+
+total_engineered_train <- total_engineered %>% filter(origen=="train") 
+total_engineered_train <- total_engineered_train %>% left_join(divorced_df, by = "ID") %>% select(-origen)
+total_engineered_test <- total_engineered %>% filter(origen=="test") %>% select(-origen) 
+
+set.seed(123) # fijamos semilla
+muestra_totaleng <- sample(1:nrow(total_engineered_train), size = nrow(total_engineered_train)/3) 
+total_train_eng <- data.frame(total_engineered_train[-muestra_totaleng,]) 
+total_test_eng <- data.frame(total_engineered_train[muestra_totaleng,]) 
+
+# Estandarizamos
+preProcValues_total_eng <- preProcess(total_train_eng, method = c("center", "scale"))
+trainTransformed_total_eng <- predict(preProcValues_total_eng, total_train_eng) 
+testTransformed_total_eng <- predict(preProcValues_total_eng, total_test_eng)
+
+ctrl <- trainControl(
+  method = "repeatedcv",
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+```
+
+
+```{r}
+# Traiem la columna ID per entrenar els models
+train_kknn <- total_train_eng %>% select(-ID)
+test_kknn <- total_test_eng %>% select(-ID)
+
+# 1. CERCA DE LA K ÒPTIMA (Basada en l'AUC-ROC al conjunt de validació)
+k_values <- seq(1, 301, by = 10)
+auc_results <- numeric(length(k_values))
+
+for (i in seq_along(k_values)) {
+  k_val <- k_values[i]
+  
+  # Entrenem model kknn per a la K actual
+  modelo_temp <- kknn(
+    formula = divorced ~ ., 
+    train = train_kknn, 
+    test = test_kknn, 
+    k = k_val, 
+    scale = TRUE
+  )
+  
+  # Calculem l'AUC al test intern
+  roc_temp <- roc(
+    response = test_kknn$divorced, 
+    predictor = modelo_temp$prob[, "Sí"], 
+    quiet = TRUE
+  )
+  
+  auc_results[i] <- auc(roc_temp)
+}
+
+# Creem un dataframe amb la cerca i determinem la millor K
+df_k_search <- data.frame(k = k_values, AUC = auc_results)
+millor_k <- df_k_search$k[which.max(df_k_search$AUC)]
+
+cat("La K òptima és:", millor_k, "amb un AUC de:", max(df_k_search$AUC), "\n")
+
+# Gràfic de cerca de la K
+plot(df_k_search$k, df_k_search$AUC, type = "b", col = "darkblue", pch = 19,
+     xlab = "Valor de K", ylab = "AUC ROC", 
+     main = paste("Cerca de K Òptima (Millor K =", millor_k, ")"))
+abline(v = millor_k, col = "red", lty = 2)
+
+
+# 2. AVALUACIÓ DEL MODEL AMB LA MILLOR K I COMPROVACIÓ D'OVERFITTING
+
+# Evaluació al conjunt de TEST intern
+kknn_optimo <- kknn(divorced ~ ., train = train_kknn, test = test_kknn, k = millor_k, scale = TRUE)
+
+objeto_roc_test <- roc(
+  response = test_kknn$divorced, 
+  predictor = kknn_optimo$prob[, "Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC Test - K =", millor_k)
+)
+
+# Avaluació al conjunt de TRAIN (per comprovar sobreajust)
+kknn_optimo_train <- kknn(divorced ~ ., train = train_kknn, test = train_kknn, k = millor_k, scale = TRUE)
+
+objeto_roc_train <- roc(
+  response = train_kknn$divorced, 
+  predictor = kknn_optimo_train$prob[, "Sí"],
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = paste("Curva ROC Train - K =", millor_k)
+)
+
+
+# 3. PREDICCIÓ SOBRE EL CONJUNT DE TEST REAL I EXPORTACIÓ
+total_engineered_test_kknn <- total_engineered_test %>% select(-ID)
+
+kknn_final_test <- kknn(
+  formula = divorced ~ ., 
+  train = train_kknn, 
+  test = total_engineered_test_kknn, 
+  k = millor_k, 
+  scale = TRUE
+)
+
+prediccions_total_engineered <- data.frame(
+  ID = engineered_test$ID, 
+  divorced = kknn_final_test$prob[, "Sí"]
+)
+
+head(prediccions_total_engineered)
+
+# Guardem el fitxer final de prediccions
+write_csv(prediccions_total_engineered, 
+  here("output/KNN", paste0("prediccions_total_engineered_kknn_k_301", millor_k, ".csv"))
+)
+# k optima = 301 amb AUC = 0.8293288
+# test = 0.829, train = 0.854 --> no hi ha overfitting
+
+
+# Provem amb k més grans
+# Ampliem el rang de cerca de K
+k_values <- seq(301, 701, by = 20)
+auc_results <- numeric(length(k_values))
+
+for (i in seq_along(k_values)) {
+  k_val <- k_values[i]
+  
+  modelo_temp <- kknn(
+    formula = divorced ~ ., 
+    train = train_kknn, 
+    test = test_kknn, 
+    k = k_val, 
+    scale = TRUE
+  )
+  
+  roc_temp <- roc(
+    response = test_kknn$divorced, 
+    predictor = modelo_temp$prob[, "Sí"], 
+    quiet = TRUE
+  )
+  
+  auc_results[i] <- auc(roc_temp)
+}
+
+df_k_search_upper <- data.frame(k = k_values, AUC = auc_results)
+millor_k_upper <- df_k_search_upper$k[which.max(df_k_search_upper$AUC)]
+
+cat("La nova K òptima és:", millor_k_upper, "amb un AUC de:", max(df_k_search_upper$AUC), "\n")
+# K optima = 701 amb AUC = 0.8322523
+```
