@@ -830,4 +830,4 @@ millor_k_upper <- df_k_search_upper$k[which.max(df_k_search_upper$AUC)]
 
 cat("La nova K òptima és:", millor_k_upper, "amb un AUC de:", max(df_k_search_upper$AUC), "\n")
 # K optima = 701 amb AUC = 0.8322523
-```
+``` 
