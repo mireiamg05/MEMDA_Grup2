@@ -1,0 +1,454 @@
+---
+title: "7_Naive_Bayesiano"
+author: "Clàudia Paredes"
+date: "2026-11-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías utilitzadas
+
+```{r}
+library(readr)
+library(here)
+library(tidyverse)
+library(caret)
+library(e1071)
+library(naivebayes)
+library(klaR)
+library(pROC)
+```
+
+
+# Importamos datos
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+# Base de datos total_imputat_mice
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación tarjet y separación train i test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ]) 
+test <- data.frame(imputat_mice_train[muestra, ])
+
+# ENTRENAMIENTO DEL MODEL NAIVE BAYES
+# CON CARET Y VALIDACIÓN CRUZADA
+
+# Separar predictores (X) y variable objetivo (Y)
+train_features <- train %>% select(-ID, -divorced)
+train_target   <- train$divorced
+
+test_features  <- test %>% select(-ID, -divorced)
+test_target    <- test$divorced
+
+# Control de entrenamiento: 10-fold cross validation repetido 3 veces
+ctrl <- trainControl(
+  method = "repeatedcv",
+  number = 10,
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+
+# Grid de hiperparámetros
+hiperparametros <- expand.grid(
+  usekernel = c(TRUE, FALSE),
+  fL = c(0, 0.5, 1), 
+  adjust = c(0.75, 1, 1.25, 1.5))
+
+set.seed(123)
+modelo_nb_cv <- suppressWarnings(train(
+  x = train_features, 
+  y = train_target, 
+  method = "nb",
+  tuneGrid = hiperparametros,
+  metric = "ROC",
+  trControl = ctrl
+))
+
+# Ver el mejor modelo seleccionado automáticamente
+print(modelo_nb_cv)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+# Predicciones en clase ("Sí" / "No")
+train_class <- predict(modelo_nb_cv, newdata = train_features)
+test_class  <- predict(modelo_nb_cv, newdata = test_features)
+
+# Matriz completa en Test (incluye Accuracy, Sensibilidad, Especificidad)
+cm_test <- confusionMatrix(test_class, test_target, positive = "Sí")
+print(cm_test)
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+# Predicciones en probabilidad para dibujar las curvas
+prob_train <- predict(modelo_nb_cv, newdata = train_features, type = "prob")
+prob_test  <- predict(modelo_nb_cv, newdata = test_features, type = "prob")
+
+# Gráfico ROC - Train
+roc_train <- roc(
+  response = train_target, 
+  predictor = prob_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Train"
+)
+
+# Gráfico ROC - Test (Si el AUC es similar al de Train, no hay overfitting)
+roc_test <- roc(
+  response = test_target, 
+  predictor = prob_test[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Test"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+# Preparar el test ciego (sin ID ni divorced)
+test_features_final <- imputat_mice_test %>% select(-ID)
+
+# Predecir probabilidades
+pred_finales_nb <- predict(modelo_nb_cv, newdata = test_features_final, type = "prob")
+
+# Crear DataFrame
+entrega_nb <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = pred_finales_nb[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb, here("output/NB", "prediccions_naivebayes_mice.csv"))
+```
+
+# Base de datos total_sin_outliers
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+# Recuperación tarjet y separación train i test
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ]) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ])
+
+# ENTRENAMIENTO DEL MODEL NAIVE BAYES
+# CON CARET Y VALIDACIÓN CRUZADA
+
+# Separar predictores (X) y variable objetivo (Y)
+train_features_out <- train_out %>% select(-ID, -divorced)
+train_target_out   <- train_out$divorced
+
+test_features_out  <- test_out %>% select(-ID, -divorced)
+test_target_out    <- test_out$divorced
+
+# Control de entrenamiento: 10-fold cross validation repetido 3 veces
+set.seed(123)
+modelo_nb_outliers <- suppressWarnings(
+  train(
+    x = train_features_out, 
+    y = train_target_out, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl
+  )
+)
+
+print(modelo_nb_outliers)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+# Predicciones en clase ("Sí" / "No")
+train_class <- predict(modelo_nb_outliers, newdata = train_features_out)
+test_class  <- predict(modelo_nb_outliers, newdata = test_features_out)
+
+# Matriz completa en Test (incluye Accuracy, Sensibilidad, Especificidad)
+cm_test <- confusionMatrix(test_class, test_target_out, positive = "Sí")
+print(cm_test)
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+# Predicciones en probabilidad para dibujar las curvas
+prob_train <- predict(modelo_nb_outliers, newdata = train_features_out, type = "prob")
+prob_test  <- predict(modelo_nb_outliers, newdata = test_features_out, type = "prob")
+
+# Gráfico ROC - Train
+roc_train <- roc(
+  response = train_target_out, 
+  predictor = prob_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Train (Sin Outliers)"
+)
+
+# Gráfico ROC - Test (Si el AUC es similar al de Train, no hay overfitting)
+roc_test <- roc(
+  response = test_target_out, 
+  predictor = prob_test[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkgreen", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Test (Sin Outliers)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+test_features_final_out <- test_final_outliers %>% select(-ID)
+
+# Predecir probabilidades
+pred_finales_nb_out <- predict(modelo_nb_outliers, newdata = test_features_final_out, type = "prob")
+
+# Crear DataFrame
+entrega_nb_outliers <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = pred_finales_nb_out[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_outliers, here("output/NB", "prediccions_naivebayes_sin_outliers.csv"))
+```
+
+# Base de datos total_engineered_selected
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+# Recuperación target y separación train y test
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ]) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ])
+
+# ENTRENAMIENTO DEL MODEL NAIVE BAYES
+# CON CARET Y VALIDACIÓN CRUZADA
+
+# Separar predictores (X) y variable objetivo (Y)
+train_features_eng_sel <- train_eng_sel %>% select(-ID, -divorced)
+train_target_eng_sel   <- train_eng_sel$divorced
+
+test_features_eng_sel  <- test_eng_sel %>% select(-ID, -divorced)
+test_target_eng_sel    <- test_eng_sel$divorced
+
+# Control de entrenamiento: 10-fold cross validation repetido 3 veces
+set.seed(123)
+modelo_nb_eng_sel <- suppressWarnings(
+  train(
+    x = train_features_eng_sel, 
+    y = train_target_eng_sel, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl
+  )
+)
+
+print(modelo_nb_eng_sel)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+# Predicciones en clase ("Sí" / "No")
+train_class_eng_sel <- predict(modelo_nb_eng_sel, newdata = train_features_eng_sel)
+test_class_eng_sel  <- predict(modelo_nb_eng_sel, newdata = test_features_eng_sel)
+
+# Matriz completa en Test (incluye Accuracy, Sensibilidad, Especificidad)
+cm_test_eng_sel <- confusionMatrix(test_class_eng_sel, test_target_eng_sel, positive = "Sí")
+print(cm_test_eng_sel)
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+# Predicciones en probabilidad para dibujar las curvas
+prob_train_eng_sel <- predict(modelo_nb_eng_sel, newdata = train_features_eng_sel, type = "prob")
+prob_test_eng_sel  <- predict(modelo_nb_eng_sel, newdata = test_features_eng_sel, type = "prob")
+
+# Gráfico ROC - Train
+roc_train_eng_sel <- roc(
+  response = train_target_eng_sel, 
+  predictor = prob_train_eng_sel[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Train (Eng. Selected)"
+)
+
+# Gráfico ROC - Test (Si el AUC es similar al de Train, no hay overfitting)
+roc_test_eng_sel <- roc(
+  response = test_target_eng_sel, 
+  predictor = prob_test_eng_sel[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "purple", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Test (Eng. Selected)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+test_features_final_eng_sel <- test_final_eng_sel %>% select(-ID)
+
+# Predecir probabilidades
+pred_finales_nb_eng_sel <- predict(modelo_nb_eng_sel, newdata = test_features_final_eng_sel, type = "prob")
+
+# Crear DataFrame
+entrega_nb_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = pred_finales_nb_eng_sel[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_eng_sel, here("output/NB", "prediccions_naivebayes_eng_selected.csv"))
+```
+
+
+# Base de datos total_engineered
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng <- sapply(total_engineered, class)
+varCat_eng <- names(clases_eng)[which(clases_eng %in% c("character"))]
+total_engineered[,varCat_eng] <- lapply(total_engineered[,varCat_eng], factor)
+
+# Recuperación target y separación train y test
+train_original_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng <- sample(1:nrow(train_original_eng), size = nrow(train_original_eng)/3) 
+train_eng <- data.frame(train_original_eng[-muestra_eng, ]) 
+test_eng  <- data.frame(train_original_eng[muestra_eng, ])
+
+# ENTRENAMIENTO DEL MODEL NAIVE BAYES
+# CON CARET Y VALIDACIÓN CRUZADA
+
+# Separar predictores (X) y variable objetivo (Y)
+train_features_eng <- train_eng %>% select(-ID, -divorced)
+train_target_eng   <- train_eng$divorced
+
+test_features_eng  <- test_eng %>% select(-ID, -divorced)
+test_target_eng    <- test_eng$divorced
+
+# Control de entrenamiento: 10-fold cross validation repetido 3 veces
+set.seed(123)
+modelo_nb_eng <- suppressWarnings(
+  train(
+    x = train_features_eng, 
+    y = train_target_eng, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl
+  )
+)
+
+print(modelo_nb_eng)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+# Predicciones en clase ("Sí" / "No")
+train_class_eng <- predict(modelo_nb_eng, newdata = train_features_eng)
+test_class_eng  <- predict(modelo_nb_eng, newdata = test_features_eng)
+
+# Matriz completa en Test (incluye Accuracy, Sensibilidad, Especificidad)
+cm_test_eng <- confusionMatrix(test_class_eng, test_target_eng, positive = "Sí")
+print(cm_test_eng)
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+# Predicciones en probabilidad para dibujar las curvas
+prob_train_eng <- predict(modelo_nb_eng, newdata = train_features_eng, type = "prob")
+prob_test_eng  <- predict(modelo_nb_eng, newdata = test_features_eng, type = "prob")
+
+# Gráfico ROC - Train
+roc_train_eng <- roc(
+  response = train_target_eng, 
+  predictor = prob_train_eng[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Train (Engineered)"
+)
+
+# Gráfico ROC - Test (Si el AUC es similar al de Train, no hay overfitting)
+roc_test_eng <- roc(
+  response = test_target_eng, 
+  predictor = prob_test_eng[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkorange", 
+  lwd = 2,
+  main = "Curva ROC Naive Bayes - Test (Engineered)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+test_features_final_eng <- test_final_eng %>% select(-ID)
+
+# Predecir probabilidades
+pred_finales_nb_eng <- predict(modelo_nb_eng, newdata = test_features_final_eng, type = "prob")
+
+# Crear DataFrame
+entrega_nb_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = pred_finales_nb_eng[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_eng, here("output/NB", "prediccions_naivebayes_engineered.csv"))
+```
