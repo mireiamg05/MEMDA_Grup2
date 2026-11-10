@@ -1,0 +1,124 @@
+---
+title: "GLM binomial"
+date: "2026-11-10"
+output: html_document
+---
+
+## Librerías utilizadas
+```{r, warning=FALSE, message=FALSE}
+library(ISLR)
+library(vcd)
+library(caret)
+library(pROC) 
+library(here)
+library(tidyverse)
+library(VIM)
+
+library(kknn)
+```
+
+
+## Importación de los datos
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+# Base de datos total_imputat_mice
+```{r}
+# Convertimos
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat],factor)
+
+imputat_mice_train <- total_imputat_mice %>% filter(origen=="train") # seleccionamos datos train del total imputat mice
+imputat_mice_train <- imputat_mice_train %>% left_join(divorced_df, by = "ID") %>% select(-origen) # descartamos la variable origen y hacemos join con divorced mediante el ID
+imputat_mice_test <- total_imputat_mice %>% filter(origen=="test") %>% select(-origen) # seleccionamos datos test y descartamos la variable origen
+
+set.seed(123) # fijamos semilla
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) # hacemos muestra aleatoria tamaño 1/3 filas train
+train_muestra <-data.frame(imputat_mice_train[-muestra,]) # seleccionamos filas train que no estén dentro de la muestra aleatoria -> train
+test_muestra<-data.frame(imputat_mice_train[muestra,]) # seleccionamos filas train indicadas por la muestra aleatoria -> test
+
+```
+
+```{r}
+train_sin_ID <- train_muestra %>% select(-ID)
+modelo1 <- glm(divorced ~ . ,data=train_sin_ID, family=binomial)
+```
+
+```{r}
+predicciones1 <- predict(modelo1, newdata = test_muestra, type = "response")
+head(predicciones1)
+
+objeto_roc <- roc(
+  response = test_muestra$divorced, 
+  predictor = predicciones1, 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC"
+)
+
+predicciones_train <- predict(modelo1, newdata=train_muestra, type="response")
+objeto_roc <- roc(
+  response = train_muestra$divorced, 
+  predictor = predicciones_train, 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC"
+)
+
+# el AUC del test (no usado para entrenar el modelo) es de 0.854 y del train es de 0.863, por lo que no hay sobreajuste
+
+predicciones_finales1 <- predict(modelo1, newdata=imputat_mice_test, type="response")
+predicciones_finales1 <- data.frame(ID=imputat_mice_test$ID, divorced=predicciones_finales1)
+
+write_csv(predicciones_finales1, here("output/GLM", "prediccions1_glm_imputat_mice.csv"))
+
+```
+
+# Con total_imputat_mice estandarizado
+```{r}
+varNum <- names(clases)[which(clases %in% c("numeric", "integer"))]
+train_muestra_estand <- train_muestra
+test_muestra_estand <- test_muestra
+
+train_muestra_estand[,varNum] <- scale(train_muestra[,varNum])
+test_muestra_estand[,varNum] <- scale(test_muestra[,varNum])
+
+train_sin_ID <- train_muestra_estand %>% select(-ID)
+modelo2 <- glm(divorced ~ . ,data=train_sin_ID, family=binomial)
+predicciones2 <- predict(modelo2, newdata=test_muestra_estand)
+
+objeto_roc <- roc(
+  response = test_muestra$divorced, 
+  predictor = predicciones2, 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC"
+) # AUC: 0.854
+
+predicciones_train <- predict(modelo2, newdata=train_muestra_estand)
+
+objeto_roc <- roc(
+  response = train_muestra$divorced, 
+  predictor = predicciones_train, 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC"
+) # AUC: 0.863
+```
+
