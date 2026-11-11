@@ -1,0 +1,645 @@
+---
+title: "7_1_Naive_Bayesiano_famd"
+author: "Clàudia Paredes"
+date: "2026-11-09"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Librerías utilizadas
+
+```{r}
+library(readr)
+library(here)
+library(tidyverse)
+library(caret)
+library(e1071)
+library(naivebayes)
+library(klaR)
+library(pROC)
+```
+
+# Importamos datos
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% dplyr::select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+# MODEL NAIVE BAYES AMB PCA
+# Base de datos total_imputat_mice
+
+```{r}
+# PREPARACIÓN DE DADES
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ]) 
+test <- data.frame(imputat_mice_train[muestra, ])
+
+# CONVERSIÓn A NUMÉRICAS (DUMMIES) PARA PCA
+train_features <- train %>% dplyr::select(-ID, -divorced)
+train_target   <- train$divorced
+
+test_features  <- test %>% dplyr::select(-ID, -divorced)
+test_target    <- test$divorced
+
+# Creem l'estructura de dummies per transformar factors a 0/1
+dummies_model <- dummyVars(~ ., data = train_features)
+
+# Aplicamos la transformación a Train i Test
+train_features_num <- as.data.frame(predict(dummies_model, newdata = train_features))
+test_features_num  <- as.data.frame(predict(dummies_model, newdata = test_features))
+
+
+# ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+
+# Control de validació creuada
+ctrl <- trainControl(
+  method = "repeatedcv",
+  number = 10,
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+
+hiperparametros <- expand.grid(
+  usekernel = c(TRUE, FALSE),
+  fL = c(0, 0.5, 1), 
+  adjust = c(0.75, 1, 1.25, 1.5))
+
+set.seed(123)
+modelo_nb_pca <- suppressWarnings(
+  train(
+    x = train_features_num, 
+    y = train_target, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca)
+
+# AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class <- predict(modelo_nb_pca, newdata = train_features_num)
+test_class  <- predict(modelo_nb_pca, newdata = test_features_num)
+
+# Matriu completa en Test
+cm_test_pca <- confusionMatrix(test_class, test_target, positive = "Sí")
+print(cm_test_pca)
+
+# Prediccions en probabilitat
+prob_train <- predict(modelo_nb_pca, newdata = train_features_num, type = "prob")
+prob_test  <- predict(modelo_nb_pca, newdata = test_features_num, type = "prob")
+
+# Gràfic ROC - Train
+roc_train <- roc(
+  response = train_target, 
+  predictor = prob_train[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train"
+)
+
+# Gràfic ROC - Test
+roc_test <- roc(
+  response = test_target, 
+  predictor = prob_test[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkblue", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test"
+)
+
+# EXPORTACIÓ DE PREDICCIONS
+test_features_final <- imputat_mice_test %>% dplyr::select(-ID)
+
+test_features_final_num <- as.data.frame(predict(dummies_model, newdata = test_features_final))
+
+# Predecir probabilitats amb el model PCA
+pred_finales_nb_pca <- predict(modelo_nb_pca, newdata = test_features_final_num, type = "prob")
+
+entrega_nb_pca <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = pred_finales_nb_pca[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca, here("output/NB", "prediccions_nb_pca_mice.csv"))
+```
+
+# Base de datos total_sin_outliers
+
+# Base de datos total_sin_outliers (amb PCA)
+
+```{r}
+# PREPARACIÓ DE DADES
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ]) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ])
+
+# 2. CONVERSIÓ A NUMÈRIQUES (DUMMIES) PER AL PCA
+train_features_out <- train_out %>% dplyr::select(-ID, -divorced)
+train_target_out   <- train_out$divorced
+
+test_features_out  <- test_out %>% dplyr::select(-ID, -divorced)
+test_target_out    <- test_out$divorced
+
+# Creem l'estructura de dummies
+dummies_model_out <- dummyVars(~ ., data = train_features_out)
+
+# Apliquem la transformació a Train i Test
+train_features_num_out <- as.data.frame(predict(dummies_model_out, newdata = train_features_out))
+test_features_num_out  <- as.data.frame(predict(dummies_model_out, newdata = test_features_out))
+
+# 3. ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+set.seed(123)
+modelo_nb_pca_outliers <- suppressWarnings(
+  train(
+    x = train_features_num_out, 
+    y = train_target_out, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca_outliers)
+
+
+# 4. AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class_out <- predict(modelo_nb_pca_outliers, newdata = train_features_num_out)
+test_class_out  <- predict(modelo_nb_pca_outliers, newdata = test_features_num_out)
+
+# Matriu completa en Test
+cm_test_pca_out <- confusionMatrix(test_class_out, test_target_out, positive = "Sí")
+print(cm_test_pca_out)
+
+# Prediccions en probabilitat
+prob_train_out <- predict(modelo_nb_pca_outliers, newdata = train_features_num_out, type = "prob")
+prob_test_out  <- predict(modelo_nb_pca_outliers, newdata = test_features_num_out, type = "prob")
+
+# Gràfic ROC - Train
+roc_train_out <- roc(
+  response = train_target_out, 
+  predictor = prob_train_out[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train (Sin Outliers)"
+)
+
+# Gràfic ROC - Test
+roc_test_out <- roc(
+  response = test_target_out, 
+  predictor = prob_test_out[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkgreen", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test (Sin Outliers)"
+)
+
+
+# 5. EXPORTACIÓ DE PREDICCIONS (COMPETICIÓ)
+test_features_final_out <- test_final_outliers %>% dplyr::select(-ID)
+
+# Transformació dummies al test cec
+test_features_final_num_out <- as.data.frame(predict(dummies_model_out, newdata = test_features_final_out))
+
+# Predecir probabilitats
+pred_finales_nb_pca_out <- predict(modelo_nb_pca_outliers, newdata = test_features_final_num_out, type = "prob")
+
+entrega_nb_pca_outliers <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = pred_finales_nb_pca_out[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca_outliers, here("output/NB", "prediccions_nb_pca_sin_outliers.csv"))
+
+
+```
+
+
+# Base de datos total_engineered_selected
+
+```{r}
+# PREPARACIÓ DE DADES
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ]) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ])
+
+
+# 2. CONVERSIÓ A NUMÈRIQUES (DUMMIES) PER AL PCA
+train_features_eng_sel <- train_eng_sel %>% dplyr::select(-ID, -divorced)
+train_target_eng_sel   <- train_eng_sel$divorced
+
+test_features_eng_sel  <- test_eng_sel %>% dplyr::select(-ID, -divorced)
+test_target_eng_sel    <- test_eng_sel$divorced
+
+# Creem l'estructura de dummies
+dummies_model_eng_sel <- dummyVars(~ ., data = train_features_eng_sel)
+
+# Apliquem la transformació a Train i Test
+train_features_num_eng_sel <- as.data.frame(predict(dummies_model_eng_sel, newdata = train_features_eng_sel))
+test_features_num_eng_sel  <- as.data.frame(predict(dummies_model_eng_sel, newdata = test_features_eng_sel))
+
+
+# 3. ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+set.seed(123)
+modelo_nb_pca_eng_sel <- suppressWarnings(
+  train(
+    x = train_features_num_eng_sel, 
+    y = train_target_eng_sel, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca_eng_sel)
+
+
+# 4. AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = train_features_num_eng_sel)
+test_class_eng_sel  <- predict(modelo_nb_pca_eng_sel, newdata = test_features_num_eng_sel)
+
+# Matriu completa en Test
+cm_test_pca_eng_sel <- confusionMatrix(test_class_eng_sel, test_target_eng_sel, positive = "Sí")
+print(cm_test_pca_eng_sel)
+
+# Prediccions en probabilitat
+prob_train_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = train_features_num_eng_sel, type = "prob")
+prob_test_eng_sel  <- predict(modelo_nb_pca_eng_sel, newdata = test_features_num_eng_sel, type = "prob")
+
+# Gràfic ROC - Train
+roc_train_eng_sel <- roc(
+  response = train_target_eng_sel, 
+  predictor = prob_train_eng_sel[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train (Eng. Selected)"
+)
+
+# Gràfic ROC - Test
+roc_test_eng_sel <- roc(
+  response = test_target_eng_sel, 
+  predictor = prob_test_eng_sel[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "purple", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test (Eng. Selected)"
+)
+
+
+# 5. EXPORTACIÓ DE PREDICCIONS (COMPETICIÓ)
+test_features_final_eng_sel <- test_final_eng_sel %>% dplyr::select(-ID)
+
+# Transformació dummies al test cec
+test_features_final_num_eng_sel <- as.data.frame(predict(dummies_model_eng_sel, newdata = test_features_final_eng_sel))
+
+# Predecir probabilitats
+pred_finales_nb_pca_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = test_features_final_num_eng_sel, type = "prob")
+
+entrega_nb_pca_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = pred_finales_nb_pca_eng_sel[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca_eng_sel, here("output/NB", "prediccions_nb_pca_eng_selected.csv"))
+```
+
+
+# Base de datos total_engineered
+
+```{r}
+# PREPARACIÓ DE DADES
+clases_eng <- sapply(total_engineered, class)
+varCat_eng <- names(clases_eng)[which(clases_eng %in% c("character"))]
+total_engineered[,varCat_eng] <- lapply(total_engineered[,varCat_eng], factor)
+
+train_original_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_eng <- sample(1:nrow(train_original_eng), size = nrow(train_original_eng)/3) 
+train_eng <- data.frame(train_original_eng[-muestra_eng, ]) 
+test_eng  <- data.frame(train_original_eng[muestra_eng, ])
+
+
+# 2. CONVERSIÓ A NUMÈRIQUES (DUMMIES) PER AL PCA
+train_features_eng <- train_eng %>% dplyr::select(-ID, -divorced)
+train_target_eng   <- train_eng$divorced
+
+test_features_eng  <- test_eng %>% dplyr::select(-ID, -divorced)
+test_target_eng    <- test_eng$divorced
+
+# Creem l'estructura de dummies
+dummies_model_eng <- dummyVars(~ ., data = train_features_eng)
+
+# Apliquem la transformació a Train i Test
+train_features_num_eng <- as.data.frame(predict(dummies_model_eng, newdata = train_features_eng))
+test_features_num_eng  <- as.data.frame(predict(dummies_model_eng, newdata = test_features_eng))
+
+
+# 3. ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+set.seed(123)
+modelo_nb_pca_eng <- suppressWarnings(
+  train(
+    x = train_features_num_eng, 
+    y = train_target_eng, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca_eng)
+
+
+# 4. AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class_eng <- predict(modelo_nb_pca_eng, newdata = train_features_num_eng)
+test_class_eng  <- predict(modelo_nb_pca_eng, newdata = test_features_num_eng)
+
+# Matriu completa en Test
+cm_test_pca_eng <- confusionMatrix(test_class_eng, test_target_eng, positive = "Sí")
+print(cm_test_pca_eng)
+
+# Prediccions en probabilitat
+prob_train_eng <- predict(modelo_nb_pca_eng, newdata = train_features_num_eng, type = "prob")
+prob_test_eng  <- predict(modelo_nb_pca_eng, newdata = test_features_num_eng, type = "prob")
+
+# Gràfic ROC - Train
+roc_train_eng <- roc(
+  response = train_target_eng, 
+  predictor = prob_train_eng[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train (Engineered)"
+)
+
+# Gràfic ROC - Test
+roc_test_eng <- roc(
+  response = test_target_eng, 
+  predictor = prob_test_eng[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkorange", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test (Engineered)"
+)
+
+
+# 5. EXPORTACIÓ DE PREDICCIONS (COMPETICIÓ)
+test_features_final_eng <- test_final_eng %>% dplyr::select(-ID)
+
+# Transformació dummies al test cec
+test_features_final_num_eng <- as.data.frame(predict(dummies_model_eng, newdata = test_features_final_eng))
+
+# Predecir probabilitats
+pred_finales_nb_pca_eng <- predict(modelo_nb_pca_eng, newdata = test_features_final_num_eng, type = "prob")
+
+entrega_nb_pca_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = pred_finales_nb_pca_eng[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca_eng, here("output/NB", "prediccions_nb_pca_engineered.csv"))
+```
+
+
+# SEGONA PROVA
+
+# Base de datos total_engineered_selected (amb PCA)
+
+```{r}
+# 1. PREPARACIÓ DE DADES (Sense necessitat de dummies, ja ho són)
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ]) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ])
+
+# 2. SEPARACIÓ X i Y
+train_features_eng_sel <- train_eng_sel %>% dplyr::select(-ID, -divorced)
+train_target_eng_sel   <- train_eng_sel$divorced
+
+test_features_eng_sel  <- test_eng_sel %>% dplyr::select(-ID, -divorced)
+test_target_eng_sel    <- test_eng_sel$divorced
+
+# 3. ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+set.seed(123)
+modelo_nb_pca_eng_sel <- suppressWarnings(
+  train(
+    x = train_features_eng_sel, 
+    y = train_target_eng_sel, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca_eng_sel)
+
+# 4. AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = train_features_eng_sel)
+test_class_eng_sel  <- predict(modelo_nb_pca_eng_sel, newdata = test_features_eng_sel)
+
+# Matriu completa en Test
+cm_test_pca_eng_sel <- confusionMatrix(test_class_eng_sel, test_target_eng_sel, positive = "Sí")
+print(cm_test_pca_eng_sel)
+
+# Prediccions en probabilitat
+prob_train_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = train_features_eng_sel, type = "prob")
+prob_test_eng_sel  <- predict(modelo_nb_pca_eng_sel, newdata = test_features_eng_sel, type = "prob")
+
+# Gràfic ROC - Train
+roc_train_eng_sel <- roc(
+  response = train_target_eng_sel, 
+  predictor = prob_train_eng_sel[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train (Eng. Selected)"
+)
+
+# Gràfic ROC - Test
+roc_test_eng_sel <- roc(
+  response = test_target_eng_sel, 
+  predictor = prob_test_eng_sel[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "purple", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test (Eng. Selected)"
+)
+
+
+# 5. EXPORTACIÓ DE PREDICCIONS (COMPETICIÓ)
+# Com que ja són numèriques, predim directament sobre el test final
+test_features_final_eng_sel <- test_final_eng_sel %>% dplyr::select(-ID)
+
+pred_finales_nb_pca_eng_sel <- predict(modelo_nb_pca_eng_sel, newdata = test_features_final_eng_sel, type = "prob")
+
+entrega_nb_pca_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = pred_finales_nb_pca_eng_sel[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca_eng_sel, here("output/NB", "prediccions_nb_pca_eng_selected.csv"))
+
+```
+
+# Base de datos total_engineered (amb PCA)
+
+```{r}
+# 1. PREPARACIÓ DE DADES (Sense necessitat de dummies)
+train_original_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_eng <- sample(1:nrow(train_original_eng), size = nrow(train_original_eng)/3) 
+train_eng <- data.frame(train_original_eng[-muestra_eng, ]) 
+test_eng  <- data.frame(train_original_eng[muestra_eng, ])
+
+
+# 2. SEPARACIÓ X i Y
+train_features_eng <- train_eng %>% dplyr::select(-ID, -divorced)
+train_target_eng   <- train_eng$divorced
+
+test_features_eng  <- test_eng %>% dplyr::select(-ID, -divorced)
+test_target_eng    <- test_eng$divorced
+
+# 3. ENTRENAMENT DEL MODEL NAIVE BAYES AMB PCA INTEGRAT
+set.seed(123)
+modelo_nb_pca_eng <- suppressWarnings(
+  train(
+    x = train_features_eng, 
+    y = train_target_eng, 
+    method = "nb",
+    tuneGrid = hiperparametros,
+    metric = "ROC",
+    trControl = ctrl,
+    preProcess = c("center", "scale", "pca") 
+  )
+)
+
+print(modelo_nb_pca_eng)
+
+
+# 4. AVALUACIÓ D'ACCURACY I CORBES ROC
+# Prediccions en classe
+train_class_eng <- predict(modelo_nb_pca_eng, newdata = train_features_eng)
+test_class_eng  <- predict(modelo_nb_pca_eng, newdata = test_features_eng)
+
+# Matriu completa en Test
+cm_test_pca_eng <- confusionMatrix(test_class_eng, test_target_eng, positive = "Sí")
+print(cm_test_pca_eng)
+
+# Prediccions en probabilitat
+prob_train_eng <- predict(modelo_nb_pca_eng, newdata = train_features_eng, type = "prob")
+prob_test_eng  <- predict(modelo_nb_pca_eng, newdata = test_features_eng, type = "prob")
+
+# Gràfic ROC - Train
+roc_train_eng <- roc(
+  response = train_target_eng, 
+  predictor = prob_train_eng[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Train (Engineered)"
+)
+
+# Gràfic ROC - Test
+roc_test_eng <- roc(
+  response = test_target_eng, 
+  predictor = prob_test_eng[, "Sí"], 
+  plot = TRUE, print.auc = TRUE, col = "darkorange", lwd = 2,
+  main = "Curva ROC NB (amb PCA) - Test (Engineered)"
+)
+
+# 5. EXPORTACIÓ DE PREDICCIONS (COMPETICIÓ)
+# Sense passar pel dummyVars
+test_features_final_eng <- test_final_eng %>% dplyr::select(-ID)
+
+pred_finales_nb_pca_eng <- predict(modelo_nb_pca_eng, newdata = test_features_final_eng, type = "prob")
+
+entrega_nb_pca_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = pred_finales_nb_pca_eng[, "Sí"]
+)
+
+# Guardar CSV
+write_csv(entrega_nb_pca_eng, here("output/NB", "prediccions_nb_pca_engineered.csv"))
+
+```
+
