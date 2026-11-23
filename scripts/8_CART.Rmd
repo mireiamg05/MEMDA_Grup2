@@ -1,0 +1,382 @@
+---
+title: "CART"
+author: "Mireia Muñoz Gimeno"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías:
+
+```{r, warning=FALSE}
+library(readr)
+library(here)
+library(tidyverse)
+library(caret)  
+library(pROC)
+library(rpart)
+library(rpart.plot)
+```
+
+
+# Importación de datos:
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+
+```{r}
+dir.create(here("output", "CART"), recursive = TRUE, showWarnings = FALSE)
+```
+
+# TOTAL_IMPUTAT_MICE
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train i test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ] %>% select(-ID)) 
+test  <- data.frame(imputat_mice_train[muestra, ] %>% select(-ID))
+test_features_final <- data.frame(imputat_mice_test %>% select(-ID))
+
+# ENTRENAMIENTO DEL MODELO CART (RPART)
+# Árbol completo (cp = 0) y poda con el cp de mínimo xerror
+set.seed(123)
+arbol_full <- rpart(divorced ~ ., data = train, method = "class", cp = 0)
+printcp(arbol_full)
+plotcp(arbol_full)
+
+cp_tab <- arbol_full$cptable
+cp_opt <- cp_tab[which.min(cp_tab[, "xerror"]), "CP"]
+cp_opt
+
+arbol_podado <- prune(arbol_full, cp = cp_opt)
+rpart.plot(arbol_podado)
+rpart.rules(arbol_podado, style = "tall")
+
+# Importancia de variables
+importance <- arbol_podado$variable.importance
+round(100 * importance / sum(importance), 1)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+# Predicciones en clase ("Sí" / "No")
+train_class <- predict(arbol_podado, train, type = "class")
+test_class  <- predict(arbol_podado, test,  type = "class")
+
+confusionMatrix(train_class, train$divorced, positive = "Sí")
+confusionMatrix(test_class,  test$divorced,  positive = "Sí")
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+prob_train <- predict(arbol_podado, train, type = "prob")
+prob_test  <- predict(arbol_podado, test,  type = "prob")
+
+# Gráfico ROC - Train
+roc_train <- roc(
+  response = train$divorced, 
+  predictor = prob_train[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Train"
+)
+
+# Gráfico ROC - Test (Si el AUC es similar al de Train, no hay overfitting)
+roc_test <- roc(
+  response = test$divorced, 
+  predictor = prob_test[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Test"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+pred_finales_cart <- predict(arbol_podado, test_features_final, type = "prob")
+
+entrega_cart <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = pred_finales_cart[, "Sí"]
+)
+
+write_csv(entrega_cart, here("output/CART", "prediccions_cart_mice.csv"))
+```
+
+# TOTAL_SIN_OUTLIERS
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+# Recuperación target y separación train y test
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ] %>% select(-ID)) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ] %>% select(-ID))
+test_features_final_out <- data.frame(test_final_outliers %>% select(-ID))
+
+# ENTRENAMIENTO DEL MODELO CART (RPART)
+set.seed(123)
+arbol_full_out <- rpart(divorced ~ ., data = train_out, method = "class", cp = 0)
+printcp(arbol_full_out)
+plotcp(arbol_full_out)
+
+cp_tab_out <- arbol_full_out$cptable
+cp_opt_out <- cp_tab_out[which.min(cp_tab_out[, "xerror"]), "CP"]
+cp_opt_out
+
+arbol_podado_out <- prune(arbol_full_out, cp = cp_opt_out)
+rpart.plot(arbol_podado_out)
+rpart.rules(arbol_podado_out, style = "tall")
+
+importance_out <- arbol_podado_out$variable.importance
+round(100 * importance_out / sum(importance_out), 1)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+train_class_out <- predict(arbol_podado_out, train_out, type = "class")
+test_class_out  <- predict(arbol_podado_out, test_out,  type = "class")
+
+confusionMatrix(train_class_out, train_out$divorced, positive = "Sí")
+confusionMatrix(test_class_out,  test_out$divorced,  positive = "Sí")
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+prob_train_out <- predict(arbol_podado_out, train_out, type = "prob")
+prob_test_out  <- predict(arbol_podado_out, test_out,  type = "prob")
+
+roc_train_out <- roc(
+  response = train_out$divorced, 
+  predictor = prob_train_out[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Train (Sin Outliers)"
+)
+
+roc_test_out <- roc(
+  response = test_out$divorced, 
+  predictor = prob_test_out[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkgreen", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Test (Sin Outliers)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+pred_finales_cart_out <- predict(arbol_podado_out, test_features_final_out, type = "prob")
+
+entrega_cart_out <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = pred_finales_cart_out[, "Sí"]
+)
+
+write_csv(entrega_cart_out, here("output/CART", "prediccions_cart_sin_outliers.csv"))
+```
+
+# TOTAL_ENGINEERED_SELECTED
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+# Recuperación target y separación train y test
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% select(-ID)) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
+test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
+
+# ENTRENAMIENTO DEL MODELO CART (RPART)
+set.seed(123)
+arbol_full_eng_sel <- rpart(divorced ~ ., data = train_eng_sel, method = "class", cp = 0)
+printcp(arbol_full_eng_sel)
+plotcp(arbol_full_eng_sel)
+
+cp_tab_eng_sel <- arbol_full_eng_sel$cptable
+cp_opt_eng_sel <- cp_tab_eng_sel[which.min(cp_tab_eng_sel[, "xerror"]), "CP"]
+cp_opt_eng_sel
+
+arbol_podado_eng_sel <- prune(arbol_full_eng_sel, cp = cp_opt_eng_sel)
+rpart.plot(arbol_podado_eng_sel)
+rpart.rules(arbol_podado_eng_sel, style = "tall")
+
+importance_eng_sel <- arbol_podado_eng_sel$variable.importance
+round(100 * importance_eng_sel / sum(importance_eng_sel), 1)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+train_class_eng_sel <- predict(arbol_podado_eng_sel, train_eng_sel, type = "class")
+test_class_eng_sel  <- predict(arbol_podado_eng_sel, test_eng_sel,  type = "class")
+
+confusionMatrix(train_class_eng_sel, train_eng_sel$divorced, positive = "Sí")
+confusionMatrix(test_class_eng_sel,  test_eng_sel$divorced,  positive = "Sí")
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+prob_train_eng_sel <- predict(arbol_podado_eng_sel, train_eng_sel, type = "prob")
+prob_test_eng_sel  <- predict(arbol_podado_eng_sel, test_eng_sel,  type = "prob")
+
+roc_train_eng_sel <- roc(
+  response = train_eng_sel$divorced, 
+  predictor = prob_train_eng_sel[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Train (Eng. Selected)"
+)
+
+roc_test_eng_sel <- roc(
+  response = test_eng_sel$divorced, 
+  predictor = prob_test_eng_sel[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "purple", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Test (Eng. Selected)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+pred_finales_cart_eng_sel <- predict(arbol_podado_eng_sel, test_features_final_eng_sel, type = "prob")
+
+entrega_cart_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = pred_finales_cart_eng_sel[, "Sí"]
+)
+
+write_csv(entrega_cart_eng_sel, here("output/CART", "prediccions_cart_eng_selected.csv"))
+```
+
+# TOTAL_ENGINEERED
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng <- sapply(total_engineered, class)
+varCat_eng <- names(clases_eng)[which(clases_eng %in% c("character"))]
+total_engineered[,varCat_eng] <- lapply(total_engineered[,varCat_eng], factor)
+
+# Recuperación target y separación train y test
+train_original_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng <- sample(1:nrow(train_original_eng), size = nrow(train_original_eng)/3) 
+train_eng <- data.frame(train_original_eng[-muestra_eng, ] %>% select(-ID)) 
+test_eng  <- data.frame(train_original_eng[muestra_eng, ] %>% select(-ID))
+test_features_final_eng <- data.frame(test_final_eng %>% select(-ID))
+
+# ENTRENAMIENTO DEL MODELO CART (RPART)
+set.seed(123)
+arbol_full_eng <- rpart(divorced ~ ., data = train_eng, method = "class", cp = 0)
+printcp(arbol_full_eng)
+plotcp(arbol_full_eng)
+
+cp_tab_eng <- arbol_full_eng$cptable
+cp_opt_eng <- cp_tab_eng[which.min(cp_tab_eng[, "xerror"]), "CP"]
+cp_opt_eng
+
+arbol_podado_eng <- prune(arbol_full_eng, cp = cp_opt_eng)
+rpart.plot(arbol_podado_eng)
+rpart.rules(arbol_podado_eng, style = "tall")
+
+importance_eng <- arbol_podado_eng$variable.importance
+round(100 * importance_eng / sum(importance_eng), 1)
+
+# EVALUACIÓN DE ACCURACY Y MATRIZ DE CONFUSIÓN
+train_class_eng <- predict(arbol_podado_eng, train_eng, type = "class")
+test_class_eng  <- predict(arbol_podado_eng, test_eng,  type = "class")
+
+confusionMatrix(train_class_eng, train_eng$divorced, positive = "Sí")
+confusionMatrix(test_class_eng,  test_eng$divorced,  positive = "Sí")
+
+# CURVAS ROC Y ANÁLISIS DE OVERFITTING (AUC)
+prob_train_eng <- predict(arbol_podado_eng, train_eng, type = "prob")
+prob_test_eng  <- predict(arbol_podado_eng, test_eng,  type = "prob")
+
+roc_train_eng <- roc(
+  response = train_eng$divorced, 
+  predictor = prob_train_eng[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkred", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Train (Engineered)"
+)
+
+roc_test_eng <- roc(
+  response = test_eng$divorced, 
+  predictor = prob_test_eng[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkorange", 
+  lwd = 2,
+  main = "Curva ROC CART (rpart) - Test (Engineered)"
+)
+
+# EXPORTACIÓN DE PREDICCIONES
+pred_finales_cart_eng <- predict(arbol_podado_eng, test_features_final_eng, type = "prob")
+
+entrega_cart_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = pred_finales_cart_eng[, "Sí"]
+)
+
+write_csv(entrega_cart_eng, here("output/CART", "prediccions_cart_engineered.csv"))
+```
+
