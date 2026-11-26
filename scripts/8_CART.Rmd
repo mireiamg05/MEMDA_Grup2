@@ -2,7 +2,9 @@
 title: "CART"
 author: "Mireia Muñoz Gimeno"
 date: "`r Sys.Date()`"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 
 ```{r setup, include=FALSE}
@@ -19,6 +21,7 @@ library(caret)
 library(pROC)
 library(rpart)
 library(rpart.plot)
+library(tree)
 ```
 
 
@@ -44,6 +47,8 @@ dir.create(here("output", "CART"), recursive = TRUE, showWarnings = FALSE)
 ```
 
 # TOTAL_IMPUTAT_MICE
+
+## Método rpart
 
 ```{r}
 # Convertimos variables categóricas (character) a factor
@@ -131,7 +136,87 @@ entrega_cart <- data.frame(
 write_csv(entrega_cart, here("output/CART", "prediccions_cart_mice.csv"))
 ```
 
+## Método tree()
+
+```{r}
+tree2 <- tree(
+  formula = divorced ~ .,
+  data    = train,
+  mindev  = 0
+)
+
+set.seed(123)
+folds <- sample(rep(1:5, length.out = nrow(train)))
+grid_size <- c(10, 25, 50, 75, 100, 130, 160, 200)
+cv_errors <- matrix(0, nrow = 5, ncol = length(grid_size))
+
+for (k in 1:5) {
+  t_fold <- tree(divorced ~ ., data = train[folds != k, ], mindev = 0)
+  val_fold <- train[folds == k, ]
+  
+  for (j in seq_along(grid_size)) {
+    t_pruned <- prune.misclass(t_fold, best = grid_size[j])
+    preds <- predict(t_pruned, val_fold, type = "class")
+    cv_errors[k, j] <- mean(preds != val_fold$divorced)
+  }
+}
+
+size_optimo <- grid_size[which.min(colMeans(cv_errors))]
+arbol_final <- prune.misclass(tree2, best = size_optimo)
+
+### EVALUACIÓN DE LAS 2 ESTRATEGIAS (árbol completo y árbol podado)
+# Árbol completo (tree2) - Matriz de confusión train y test
+p_train_full <- predict(tree2, train, type = "class")
+confusionMatrix(p_train_full, train$divorced, positive = "Sí")
+p_test_full <- predict(tree2, test, type = "class")
+confusionMatrix(p_test_full, test$divorced, positive = "Sí")
+
+# Árbol podado (arbol_final) - Matriz de confusión train y test
+p_train_pod <- predict(arbol_final, train, type = "class")
+confusionMatrix(p_train_pod, train$divorced, positive = "Sí")
+p_test_pod <- predict(arbol_final, test, type = "class")
+confusionMatrix(p_test_pod, test$divorced, positive = "Sí")
+
+### CURVA ROC (árbol podado)
+# Train (para comprobar overfitting)
+p1_train <- predict(arbol_final, train, type = "vector")[, "Sí"]
+r1_train <- roc(train$divorced, p1_train, levels = c("No", "Sí"), 
+                direction = "<", percent = TRUE)
+r1_train$auc
+
+# Test
+p1 <- predict(arbol_final, test, type = "vector")
+head(p1)
+p1 <- p1[, "Sí"]
+r1 <- roc(test$divorced, p1, levels = c("No", "Sí"), 
+          direction = "<", percent = TRUE)
+plot.roc(r1, print.auc = TRUE,
+         auc.polygon = TRUE,
+         grid = c(10, 20),
+         grid.col = c("green", "red"),
+         max.auc.polygon = TRUE,
+         auc.polygon.col = "lightblue",
+         print.thres = TRUE,
+         main = "ROC Curve (tree) - Test")
+
+obs <- test$divorced
+caret::postResample(p_test_pod, obs)
+
+# EXPORTACIÓN DE PREDICCIONES (TREE)
+pred_finales_tree <- predict(arbol_final, test_features_final, type = "vector")
+
+entrega_tree <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = pred_finales_tree[, "Sí"]
+)
+
+write_csv(entrega_tree, here("output/CART", "prediccions_tree_mice.csv"))
+```
+
+
 # TOTAL_SIN_OUTLIERS
+
+## Método rpart
 
 ```{r}
 # Convertimos variables categóricas (character) a factor
@@ -153,7 +238,7 @@ set.seed(123)
 muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
 train_out <- data.frame(train_original_outliers[-muestra_out, ] %>% select(-ID)) 
 test_out  <- data.frame(train_original_outliers[muestra_out, ] %>% select(-ID))
-test_features_final_out <- data.frame(test_final_outliers %>% select(-ID))
+ test_features_final_out <- data.frame(test_final_outliers %>% select(-ID))
 
 # ENTRENAMIENTO DEL MODELO CART (RPART)
 set.seed(123)
@@ -214,7 +299,87 @@ entrega_cart_out <- data.frame(
 write_csv(entrega_cart_out, here("output/CART", "prediccions_cart_sin_outliers.csv"))
 ```
 
+# Método tree()
+
+```{r}
+tree2_out <- tree(
+  formula = divorced ~ .,
+  data    = train_out,
+  mindev  = 0
+)
+
+set.seed(123)
+folds <- sample(rep(1:5, length.out = nrow(train_out)))
+grid_size <- c(10, 25, 50, 75, 100, 130, 160, 200)
+cv_errors <- matrix(0, nrow = 5, ncol = length(grid_size))
+
+for (k in 1:5) {
+  t_fold <- tree(divorced ~ ., data = train_out[folds != k, ], mindev = 0)
+  val_fold <- train_out[folds == k, ]
+  
+  for (j in seq_along(grid_size)) {
+    t_pruned <- prune.misclass(t_fold, best = grid_size[j])
+    preds <- predict(t_pruned, val_fold, type = "class")
+    cv_errors[k, j] <- mean(preds != val_fold$divorced)
+  }
+}
+
+size_optimo_out <- grid_size[which.min(colMeans(cv_errors))]
+arbol_final_out <- prune.misclass(tree2_out, best = size_optimo_out)
+
+### EVALUACIÓN DE LAS 2 ESTRATEGIAS (árbol completo y árbol podado)
+# Árbol completo (tree2_out) - Matriz de confusión train y test
+p_train_full_out <- predict(tree2_out, train_out, type = "class")
+confusionMatrix(p_train_full_out, train_out$divorced, positive = "Sí")
+p_test_full_out <- predict(tree2_out, test_out, type = "class")
+confusionMatrix(p_test_full_out, test_out$divorced, positive = "Sí")
+
+# Árbol podado (arbol_final_out) - Matriz de confusión train y test
+p_train_pod_out <- predict(arbol_final_out, train_out, type = "class")
+confusionMatrix(p_train_pod_out, train_out$divorced, positive = "Sí")
+p_test_pod_out <- predict(arbol_final_out, test_out, type = "class")
+confusionMatrix(p_test_pod_out, test_out$divorced, positive = "Sí")
+
+### CURVA ROC (árbol podado)
+# Train (para comprobar overfitting)
+p1_train_out <- predict(arbol_final_out, train_out, type = "vector")[, "Sí"]
+r1_train_out <- roc(train_out$divorced, p1_train_out, levels = c("No", "Sí"), 
+                    direction = "<", percent = TRUE)
+r1_train_out$auc
+
+# Test
+p1_out <- predict(arbol_final_out, test_out, type = "vector")
+head(p1_out)
+p1_out <- p1_out[, "Sí"]
+r1_out <- roc(test_out$divorced, p1_out, levels = c("No", "Sí"), 
+              direction = "<", percent = TRUE)
+plot.roc(r1_out, print.auc = TRUE,
+         auc.polygon = TRUE,
+         grid = c(10, 20),
+         grid.col = c("green", "red"),
+         max.auc.polygon = TRUE,
+         auc.polygon.col = "lightblue",
+         print.thres = TRUE,
+         main = "ROC Curve (tree) - Test (Sin Outliers)")
+
+obs_out <- test_out$divorced
+caret::postResample(p_test_pod_out, obs_out)
+
+# EXPORTACIÓN DE PREDICCIONES (TREE)
+pred_finales_tree_out <- predict(arbol_final_out, test_features_final_out, type = "vector")
+
+entrega_tree_out <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = pred_finales_tree_out[, "Sí"]
+)
+
+write_csv(entrega_tree_out, here("output/CART", "prediccions_tree_sin_outliers.csv"))
+```
+
+
 # TOTAL_ENGINEERED_SELECTED
+
+## Método rpart
 
 ```{r}
 # Convertimos variables categóricas (character) a factor
@@ -297,7 +462,87 @@ entrega_cart_eng_sel <- data.frame(
 write_csv(entrega_cart_eng_sel, here("output/CART", "prediccions_cart_eng_selected.csv"))
 ```
 
+## Método tree()
+
+```{r}
+tree2_eng_sel <- tree(
+  formula = divorced ~ .,
+  data    = train_eng_sel,
+  mindev  = 0
+)
+
+set.seed(123)
+folds <- sample(rep(1:5, length.out = nrow(train_eng_sel)))
+grid_size <- c(10, 25, 50, 75, 100, 130, 160, 200)
+cv_errors <- matrix(0, nrow = 5, ncol = length(grid_size))
+
+for (k in 1:5) {
+  t_fold <- tree(divorced ~ ., data = train_eng_sel[folds != k, ], mindev = 0)
+  val_fold <- train_eng_sel[folds == k, ]
+  
+  for (j in seq_along(grid_size)) {
+    t_pruned <- prune.misclass(t_fold, best = grid_size[j])
+    preds <- predict(t_pruned, val_fold, type = "class")
+    cv_errors[k, j] <- mean(preds != val_fold$divorced)
+  }
+}
+
+size_optimo_eng_sel <- grid_size[which.min(colMeans(cv_errors))]
+arbol_final_eng_sel <- prune.misclass(tree2_eng_sel, best = size_optimo_eng_sel)
+
+### EVALUACIÓN DE LAS 2 ESTRATEGIAS (árbol completo y árbol podado)
+# Árbol completo (tree2_eng_sel) - Matriz de confusión train y test
+p_train_full_eng_sel <- predict(tree2_eng_sel, train_eng_sel, type = "class")
+confusionMatrix(p_train_full_eng_sel, train_eng_sel$divorced, positive = "Sí")
+p_test_full_eng_sel <- predict(tree2_eng_sel, test_eng_sel, type = "class")
+confusionMatrix(p_test_full_eng_sel, test_eng_sel$divorced, positive = "Sí")
+
+# Árbol podado (arbol_final_eng_sel) - Matriz de confusión train y test
+p_train_pod_eng_sel <- predict(arbol_final_eng_sel, train_eng_sel, type = "class")
+confusionMatrix(p_train_pod_eng_sel, train_eng_sel$divorced, positive = "Sí")
+p_test_pod_eng_sel <- predict(arbol_final_eng_sel, test_eng_sel, type = "class")
+confusionMatrix(p_test_pod_eng_sel, test_eng_sel$divorced, positive = "Sí")
+
+### CURVA ROC (árbol podado)
+# Train (para comprobar overfitting)
+p1_train_eng_sel <- predict(arbol_final_eng_sel, train_eng_sel, type = "vector")[, "Sí"]
+r1_train_eng_sel <- roc(train_eng_sel$divorced, p1_train_eng_sel, levels = c("No", "Sí"), 
+                        direction = "<", percent = TRUE)
+r1_train_eng_sel$auc
+
+# Test
+p1_eng_sel <- predict(arbol_final_eng_sel, test_eng_sel, type = "vector")
+head(p1_eng_sel)
+p1_eng_sel <- p1_eng_sel[, "Sí"]
+r1_eng_sel <- roc(test_eng_sel$divorced, p1_eng_sel, levels = c("No", "Sí"), 
+                  direction = "<", percent = TRUE)
+plot.roc(r1_eng_sel, print.auc = TRUE,
+         auc.polygon = TRUE,
+         grid = c(10, 20),
+         grid.col = c("green", "red"),
+         max.auc.polygon = TRUE,
+         auc.polygon.col = "lightblue",
+         print.thres = TRUE,
+         main = "ROC Curve (tree) - Test (Eng. Selected)")
+
+obs_eng_sel <- test_eng_sel$divorced
+caret::postResample(p_test_pod_eng_sel, obs_eng_sel)
+
+# EXPORTACIÓN DE PREDICCIONES (TREE)
+pred_finales_tree_eng_sel <- predict(arbol_final_eng_sel, test_features_final_eng_sel, type = "vector")
+
+entrega_tree_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = pred_finales_tree_eng_sel[, "Sí"]
+)
+
+write_csv(entrega_tree_eng_sel, here("output/CART", "prediccions_tree_eng_selected.csv"))
+```
+
+
 # TOTAL_ENGINEERED
+
+## Método rpart
 
 ```{r}
 # Convertimos variables categóricas (character) a factor
@@ -378,5 +623,82 @@ entrega_cart_eng <- data.frame(
 )
 
 write_csv(entrega_cart_eng, here("output/CART", "prediccions_cart_engineered.csv"))
+```
+
+## Método tree()
+
+```{r}
+tree2_eng <- tree(
+  formula = divorced ~ .,
+  data    = train_eng,
+  mindev  = 0
+)
+
+set.seed(123)
+folds <- sample(rep(1:5, length.out = nrow(train_eng)))
+grid_size <- c(10, 25, 50, 75, 100, 130, 160, 200)
+cv_errors <- matrix(0, nrow = 5, ncol = length(grid_size))
+
+for (k in 1:5) {
+  t_fold <- tree(divorced ~ ., data = train_eng[folds != k, ], mindev = 0)
+  val_fold <- train_eng[folds == k, ]
+  
+  for (j in seq_along(grid_size)) {
+    t_pruned <- prune.misclass(t_fold, best = grid_size[j])
+    preds <- predict(t_pruned, val_fold, type = "class")
+    cv_errors[k, j] <- mean(preds != val_fold$divorced)
+  }
+}
+
+size_optimo_eng <- grid_size[which.min(colMeans(cv_errors))]
+arbol_final_eng <- prune.misclass(tree2_eng, best = size_optimo_eng)
+
+### EVALUACIÓN DE LAS 2 ESTRATEGIAS (árbol completo y árbol podado)
+# Árbol completo (tree2_eng) - Matriz de confusión train y test
+p_train_full_eng <- predict(tree2_eng, train_eng, type = "class")
+confusionMatrix(p_train_full_eng, train_eng$divorced, positive = "Sí")
+p_test_full_eng <- predict(tree2_eng, test_eng, type = "class")
+confusionMatrix(p_test_full_eng, test_eng$divorced, positive = "Sí")
+
+# Árbol podado (arbol_final_eng) - Matriz de confusión train y test
+p_train_pod_eng <- predict(arbol_final_eng, train_eng, type = "class")
+confusionMatrix(p_train_pod_eng, train_eng$divorced, positive = "Sí")
+p_test_pod_eng <- predict(arbol_final_eng, test_eng, type = "class")
+confusionMatrix(p_test_pod_eng, test_eng$divorced, positive = "Sí")
+
+### CURVA ROC (árbol podado)
+# Train (para comprobar overfitting)
+p1_train_eng <- predict(arbol_final_eng, train_eng, type = "vector")[, "Sí"]
+r1_train_eng <- roc(train_eng$divorced, p1_train_eng, levels = c("No", "Sí"), 
+                    direction = "<", percent = TRUE)
+r1_train_eng$auc
+
+# Test
+p1_eng <- predict(arbol_final_eng, test_eng, type = "vector")
+head(p1_eng)
+p1_eng <- p1_eng[, "Sí"]
+r1_eng <- roc(test_eng$divorced, p1_eng, levels = c("No", "Sí"), 
+              direction = "<", percent = TRUE)
+plot.roc(r1_eng, print.auc = TRUE,
+         auc.polygon = TRUE,
+         grid = c(10, 20),
+         grid.col = c("green", "red"),
+         max.auc.polygon = TRUE,
+         auc.polygon.col = "lightblue",
+         print.thres = TRUE,
+         main = "ROC Curve (tree) - Test (Engineered)")
+
+obs_eng <- test_eng$divorced
+caret::postResample(p_test_pod_eng, obs_eng)
+
+# EXPORTACIÓN DE PREDICCIONES (TREE)
+pred_finales_tree_eng <- predict(arbol_final_eng, test_features_final_eng, type = "vector")
+
+entrega_tree_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = pred_finales_tree_eng[, "Sí"]
+)
+
+write_csv(entrega_tree_eng, here("output/CART", "prediccions_tree_engineered.csv"))
 ```
 
