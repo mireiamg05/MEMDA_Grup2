@@ -18,6 +18,7 @@ library(caret)
 library(randomForest)
 library(ranger)
 library(kableExtra)
+library(pROC) 
 ```
 
 # Importación de datos:
@@ -83,8 +84,28 @@ varImpPlot(rf)
 pred1 <- predict(rf, newdata = test)
 caret::confusionMatrix(pred1, test$divorced,positive="Sí")
 
+pred1_prob <- predict(rf, newdata=test, type="prob")
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = pred1_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+)
+
 pred1_train <- predict(rf, newdata = train)
 caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+predicciones_final_mice <- predict(rf, newdata=test_features_final, type="prob")
+predicciones_final_mice <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = predicciones_final_mice[, "Sí"]
+)
+
+write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice2.csv"))
 
 ```
 Podemos observar como las predicciones para la base de datos train son perfectas con una accuracy del 100%, mientras que para la base de datos test hay una accuracy del 76.61%. Lo que vamos a hacer es ajustar una random forest usando solo las variables más relevantes según la importancia detectada para ver si reducimos el error OOB (e incrementamos la accuracy del test).
@@ -143,4 +164,226 @@ caret::confusionMatrix(pred2, test$divorced,positive="Sí")
 pred2_train <- predict(rf.caret, newdata = train)
 caret::confusionMatrix(pred2_train, train$divorced,positive="Sí") 
 ```
+
+Lo calculamos con el paquete ranger y con distintas combinaciones de los parámetros:
+```{r}
+param_grid = expand.grid(num_trees = c(50, 100, 500, 1000, 5000),
+             mtry= c(3, 5, 7, ncol(train)-1),max_depth = c(1, 3, 10, 20))
+
+oob_error = rep(NA, nrow(param_grid))
+
+for(i in 1:nrow(param_grid)){
+  
+  modelo <- ranger(
+    formula   = divorced ~ .,
+    data      = train, 
+    num.trees = param_grid$num_trees[i],
+    mtry      = param_grid$mtry[i],
+    max.depth = param_grid$max_depth[i],
+    seed      = 123
+  ) # RF optimizada
+  
+  oob_error[i] <- modelo$prediction.error
+}
+
+resultados <- param_grid
+resultados$oob_error <- oob_error
+resultados <- resultados %>% arrange(oob_error)
+
+p<-which(resultados[,4]==min(resultados[,4]))
+resultados[p,] 
+
+# Lo calculamos para los valores de los parámetros que han dado un menor OOB error
+set.seed(123)
+modelo  <- ranger(
+  formula   = divorced ~ .,
+  data      = train,
+  num.trees = 5000,
+  mtry=3,
+  max.depth = 20,
+  importance= "impurity",
+  seed      = 123
+)
+
+pred1 <- predict(modelo, data = test)
+pred1 <- pred1$predictions
+caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+
+# Tiene una accuracy de 0.7615, menor que el primero que habíamos hecho
+
+pred1_train <- predict(modelo, data = train)
+pred1_train <- pred1_train$predictions
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+
+```
+
+
+
+Hacemos con Cross Validation
+```{r}
+param_grid = expand.grid(mtry= c(3, 5, 7, ncol(train)-1))
+train_ctrl <- trainControl(method="cv", # type of resampling in this case Cross-Validated
+                           number=5,
+                           classProbs = T, 
+                           summaryFunction = twoClassSummary) # number of folds
+
+model_cv_grid <- train(divorced ~ .,
+                       data = train,
+                       method = "rf",
+                       metric = "ROC",
+                       trControl = train_ctrl, 
+                       tuneGrid = param_grid,
+                       # options to be passed to randomForest
+                       ntree = 1000, #Try with 1000 and 5000 
+                       keep.forest=TRUE,
+                       importance=TRUE)    
+model_cv_grid
+plot(model_cv_grid)
+model_cv_grid$results
+model_cv_grid$results %>%
+  select(mtry, ROC) %>%
+  gather(-mtry, key="metric", value="Value") %>%
+  ggplot(aes(x=mtry, y=Value, color = metric, shape=metric ) ) + 
+  geom_point() + 
+  geom_line()    
+
+model_final<-randomForest(divorced ~ ., data=train,ntree=1000, mtry=3,importance=TRUE)
+summary(model_final) 
+model_final$importance
+varImpPlot(model_final)
+
+pred3<-predict(model_final,newdata=test)
+caret::confusionMatrix(pred3, test$divorced,positive="Sí") # accuracy: 0.7673          
+
+pred3_train <- predict(model_final, newdata=train)
+caret::confusionMatrix(pred3_train, train$divorced,positive="Sí") # accuracy: 1
+
+pred3_prob <- predict(model_final,newdata=test, type="prob")
+pred3_train_prob <- predict(model_final, newdata=train, type="prob")
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = pred3_train_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train"
+)
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = pred3_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+)
+
+predicciones_final_mice <- predict(model_final, newdata=test_features_final, type="prob")
+predicciones_final_mice <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = predicciones_final_mice[, "Sí"]
+)
+
+write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice.csv")) #obtenido un ROC de 0.84177
+```
+
+## TOTAL_SIN_OUTLIERS
+Lo haremos directamente con Cross Validation
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+# Recuperación target y separación train y test
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ] %>% select(-ID)) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ] %>% select(-ID))
+ test_features_final_out <- data.frame(test_final_outliers %>% select(-ID))
+```
+
+```{r}
+param_grid = expand.grid(mtry= c(3, 5, 7, ncol(train)-1))
+train_ctrl <- trainControl(method="cv", # type of resampling in this case Cross-Validated
+                           number=5,
+                           classProbs = T, 
+                           summaryFunction = twoClassSummary) # number of folds
+
+model_cv_grid <- train(divorced ~ .,
+                       data = train_out,
+                       method = "rf",
+                       metric = "ROC",
+                       trControl = train_ctrl, 
+                       tuneGrid = param_grid,
+                       ntree = 1000, 
+                       keep.forest=TRUE,
+                       importance=TRUE)    
+model_cv_grid
+plot(model_cv_grid)
+model_cv_grid$results
+model_cv_grid$results %>%
+  select(mtry, ROC) %>%
+  gather(-mtry, key="metric", value="Value") %>%
+  ggplot(aes(x=mtry, y=Value, color = metric, shape=metric ) ) + 
+  geom_point() + 
+  geom_line()    
+
+set.seed(123)
+model_final<-randomForest(divorced ~ ., data=train_out,ntree=1000, mtry=3,importance=TRUE)
+summary(model_final) 
+model_final$importance
+varImpPlot(model_final)
+
+pred4<-predict(model_final,newdata=test_out)
+caret::confusionMatrix(pred4, test_out$divorced,positive="Sí") # accuracy: 0.7667       
+
+pred4_train <- predict(model_final, newdata=train_out)
+caret::confusionMatrix(pred4_train, train_out$divorced,positive="Sí") # accuracy: 1
+
+pred4_prob <- predict(model_final,newdata=test_out, type="prob")
+pred4_train_prob <- predict(model_final, newdata=train_out, type="prob")
+
+objeto_roc <- roc(
+  response = train_out$divorced, 
+  predictor = pred4_train_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train"
+)
+
+objeto_roc <- roc(
+  response = test_out$divorced, 
+  predictor = pred4_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+) #0.846
+
+predicciones_final_out <- predict(model_final, newdata=test_features_final_out, type="prob")
+predicciones_final_out <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = predicciones_final_out[, "Sí"]
+)
+
+write_csv(predicciones_final_out, here("output/RF", "prediccions_rf_total_sin_valores_mas_extremos.csv")) #obtenido un ROC de ...
+```
+
 
