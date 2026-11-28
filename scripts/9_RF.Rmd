@@ -383,7 +383,7 @@ predicciones_final_out <- data.frame(
   divorced = predicciones_final_out[, "Sí"]
 )
 
-write_csv(predicciones_final_out, here("output/RF", "prediccions_rf_total_sin_valores_mas_extremos.csv")) #obtenido un ROC de ...
+write_csv(predicciones_final_out, here("output/RF", "prediccions_rf_total_sin_valores_mas_extremos.csv")) #obtenido un ROC de 0.84223
 ```
 
 
