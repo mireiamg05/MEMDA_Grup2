@@ -1,0 +1,146 @@
+---
+title: "9_RF"
+output: html_document
+date: "2026-11-28"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías:
+
+```{r, warning=FALSE, message=F}
+library(readr)
+library(here)
+library(tidyverse)
+library(caret)  
+library(randomForest)
+library(ranger)
+library(kableExtra)
+```
+
+# Importación de datos:
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+
+```{r}
+dir.create(here("output", "RF"), recursive = TRUE, showWarnings = FALSE)
+```
+
+## TOTAL_IMPUTAT_MICE
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train i test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ] %>% select(-ID)) 
+test  <- data.frame(imputat_mice_train[muestra, ] %>% select(-ID))
+test_features_final <- data.frame(imputat_mice_test %>% select(-ID))
+
+# Random forest
+rf <- randomForest(divorced ~ ., data = train)
+
+plot(rf,main="") # podemos observar como a partir de 200 árboles el error se estabiliza
+legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+
+# Recalculamos para 200 árboles
+rf <- randomForest(divorced ~ ., data = train, ntrees=200)
+rf
+
+plot(rf,main="") 
+legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+
+# Importancia de las variables en la Random Forest
+rf$importance 
+varImpPlot(rf) 
+pred1 <- predict(rf, newdata = test)
+caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+
+pred1_train <- predict(rf, newdata = train)
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+```
+Podemos observar como las predicciones para la base de datos train son perfectas con una accuracy del 100%, mientras que para la base de datos test hay una accuracy del 76.61%. Lo que vamos a hacer es ajustar una random forest usando solo las variables más relevantes según la importancia detectada para ver si reducimos el error OOB (e incrementamos la accuracy del test).
+
+```{r}
+importancia <- data.frame(rf$importance)
+var <- rownames(importancia %>% filter(MeanDecreaseGini>500))
+
+rf <- randomForest(divorced ~ age_at_marriage + household_income_usd + financial_stress + criticism + contempt
+                              + defensiveness + stonewalling + repair_attempt_success + positive_negative_ratio + years_married,
+                   data = train, ntrees=200)
+rf
+plot(rf,main="") 
+legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+
+# Importancia de las variables en la Random Forest
+rf$importance 
+varImpPlot(rf) 
+pred1 <- predict(rf, newdata = test)
+caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+
+pred1_train <- predict(rf, newdata = train)
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+# Con este modelo seguimos teniendo las predicciones para la base de datos train perfectas con una accuracy del 100% mientras que para la base de datos de test hay una accuracy del 74.06% (peor que la obtenida previamente). Recalcularemos random forest usando menos variables (solo las 3 más importantes obtenidas en el modelo con menos variables: years_married, contempt, positive_negative_ratio). El error OOB ha incrementado de 22.73% a 25.2% y después con solo el top3 de variables a 30.83%.
+
+rf <- randomForest(divorced ~ years_married + contempt + positive_negative_ratio,
+                   data = train, ntrees=200)
+rf
+plot(rf,main="") 
+legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+
+# Importancia de las variables en la Random Forest
+rf$importance 
+varImpPlot(rf) 
+pred1 <- predict(rf, newdata = test)
+caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+
+pred1_train <- predict(rf, newdata = train)
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+```
+
+Probamos distintos valores de mtry
+```{r}
+mtry.class <- sqrt(ncol(train) - 1)
+tuneGrid <- data.frame(mtry = floor(c(mtry.class/2, mtry.class, 2*mtry.class)))
+tuneGrid
+set.seed(123)
+rf.caret <- train(divorced ~ ., data = train,method = "rf",tuneGrid = tuneGrid)
+plot(rf.caret) 
+rf.caret
+pred2 <- predict(rf.caret, newdata = test)
+caret::confusionMatrix(pred2, test$divorced,positive="Sí") 
+
+pred2_train <- predict(rf.caret, newdata = train)
+caret::confusionMatrix(pred2_train, train$divorced,positive="Sí") 
+```
+
