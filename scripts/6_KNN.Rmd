@@ -118,6 +118,7 @@ knnModel3 <- train(
 
 print(knnModel3)
 
+set.seed(123)
 knnModel4 <- train(
   divorced ~ ., 
   data = trainTransformed, 
@@ -149,6 +150,13 @@ objeto_roc <- roc(
 
 predictions4 <- predict(knnModel4, newdata = testTransformed, type = "prob")
 
+predicciones_test4 <- predict(knnModel4, newdata = testTransformed)
+
+matriz_confusion_test <- table(clase_predicha = predicciones_test4, 
+                          clase_real = test_muestra$divorced)
+
+matriz_confusion_test
+
 # Curva ROC final en el set de prueba con el K óptimo seleccionado
 objeto_roc <- roc(
   response = testTransformed$divorced, 
@@ -162,6 +170,11 @@ objeto_roc <- roc(
 
 # Ver si hay overfitting
 predictions_train <- predict(knnModel4, newdata = trainTransformed, type = "prob")
+
+predicciones_train4 <- predict(knnModel4, newdata = trainTransformed)
+
+matriz_confusion_train <- table(clase_predicha = predicciones_train4, 
+                          clase_real = train_muestra$divorced)
 
 objeto_roc <- roc(
   response = trainTransformed$divorced, 
@@ -256,12 +269,14 @@ objeto_roc <- roc(
   print.auc = TRUE, 
   col = "darkblue", 
   lwd = 2,
-  main = paste("Curva ROC - Mejor K =", knnModel5$bestTune$k)
+  main = paste("Curva ROC")
 )
 
 
 # Hacemos test=train para comprovar que no haya overfitting, no hay. AUC en train es 0.863 y en test es 0.84
 kknn_modelo1_train <- kknn(divorced ~ ., train=train, test=train, k=285, scale=T)
+
+
 
 objeto_roc <- roc(
   response = train$divorced, 

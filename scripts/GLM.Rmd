@@ -66,6 +66,13 @@ objeto_roc <- roc(
   main = "Curva ROC"
 )
 
+predicciones1_test <- ifelse(predicciones1<0.5, 0, 1)
+
+matriz_confusion_test <- table(clase_predicha = predicciones1_test, 
+                          clase_real = test_muestra$divorced)
+matriz_confusion_test
+
+
 predicciones_train <- predict(modelo1, newdata=train_muestra, type="response")
 objeto_roc <- roc(
   response = train_muestra$divorced, 
@@ -76,6 +83,14 @@ objeto_roc <- roc(
   lwd = 2,
   main = "Curva ROC"
 )
+
+confusionMatrix(modelo1, predicciones_train, predicciones1)
+
+predicciones1_train <- ifelse(predicciones_train<0.5, 0, 1)
+
+matriz_confusion_train <- table(clase_predicha = predicciones1_train, 
+                          clase_real = train_muestra$divorced)
+matriz_confusion_train
 
 # el AUC del test (no usado para entrenar el modelo) es de 0.854 y del train es de 0.863, por lo que no hay sobreajuste
 
