@@ -575,7 +575,7 @@ write_csv(predicciones_final_eng, here("output/RF", "prediccions_rf_eng.csv")) #
 Lo calculamos con el paquete ranger y con distintas combinaciones de los parámetros:
 ```{r}
 param_grid = expand.grid(num_trees = c(50, 100, 500, 1000),
-             mtry= c(3, 5, 7, ncol(train)-1),max_depth = c(1, 3, 10, 20))
+             mtry= c(3, 5, 7, ncol(train_eng)-1),max_depth = c(1, 3, 10, 20))
 
 oob_error = rep(NA, nrow(param_grid))
 
@@ -597,23 +597,23 @@ resultados <- param_grid
 resultados$oob_error <- oob_error
 resultados <- resultados %>% arrange(oob_error)
 
-p<-which(resultados[,4]==min(resultados[,4]))
-resultados[p,] 
+mejor <- resultados[1,]
+mejor
+modelo$prediction.error
 
 # Lo calculamos para los valores de los parámetros que han dado un menor OOB error
 set.seed(123)
 modelo  <- ranger(
   formula   = divorced ~ .,
   data      = train_eng,
-  num.trees = 1000,
-  mtry=3,
-  max.depth = 20,
+  num.trees = mejor$num_trees,
+  mtry=mejor$mtry,
+  max.depth = mejor$max_depth,
   importance= "impurity",
-  seed      = 123,
-  probability=TRUE
+  seed      = 123
 )
 
-#tiene un error OOB de 22.00, 100-22=78 (similar al accuracy del test)
+#tiene un error OOB de 22.87, 100-22.87=77.13 (similar al accuracy del test)
 
 pred7 <- predict(modelo, data = test_eng)
 pred7 <- pred7$predictions
@@ -629,9 +629,9 @@ caret::confusionMatrix(pred7_train, train_eng$divorced,positive="Sí")
 modelo  <- ranger(
   formula   = divorced ~ .,
   data      = train_eng,
-  num.trees = 1000,
-  mtry=3,
-  max.depth = 20,
+  num.trees = mejor$num_trees,
+  mtry=mejor$mtry,
+  max.depth = mejor$max_depth,
   importance= "impurity",
   seed      = 123,
   probability=TRUE
@@ -642,7 +642,7 @@ pred7_train_prob <- predict(modelo, data=train_eng)$predictions
 
 objeto_roc <- roc(
   response = train_eng$divorced, 
-  predictor = pred6_train_prob[, "Sí"], 
+  predictor = pred7_train_prob[, "Sí"], 
   plot = TRUE, 
   print.auc = TRUE, 
   col = "darkblue", 
@@ -652,7 +652,7 @@ objeto_roc <- roc(
 
 objeto_roc <- roc(
   response = test_eng$divorced, 
-  predictor = pred6_prob[, "Sí"], 
+  predictor = pred7_prob[, "Sí"], 
   plot = TRUE, 
   print.auc = TRUE, 
   col = "darkblue", 
