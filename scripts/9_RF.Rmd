@@ -49,7 +49,7 @@ clases <- sapply(total_imputat_mice, class)
 varCat <- names(clases)[which(clases %in% c("character"))]
 total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
 
-# Recuperación target y separación train i test
+# Recuperación target y separación train y test
 imputat_mice_train <- total_imputat_mice %>% 
   filter(origen == "train") %>%
   left_join(divorced_df, by = "ID") %>% 
@@ -74,7 +74,7 @@ legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
 
 # Recalculamos para 200 árboles
 set.seed(123)
-rf <- randomForest(divorced ~ ., data = train, ntrees=200)
+rf <- randomForest(divorced ~ ., data = train, ntree=200)
 rf #100-22.46= 77.54 (100-OOB error)
 
 plot(rf,main="") 
@@ -98,8 +98,20 @@ objeto_roc <- roc(
   main="ROC test"
 )
 
-pred1_train <- predict(rf, newdata = train)
-caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+prob_oob <- predict(rf, type="prob")
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = prob_oob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train (OOB)"
+) #ROC: 0.852
+
+pred_oob_clase <- predict(rf)
+caret::confusionMatrix(pred_oob_clase, train$divorced,positive="Sí")
 
 predicciones_final_mice <- predict(rf, newdata=test_features_final, type="prob")
 predicciones_final_mice <- data.frame(

@@ -1,0 +1,159 @@
+---
+title: "9_RF_reducir_overfitting"
+date: "2026-12-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías:
+
+```{r, warning=FALSE, message=F}
+library(readr)
+library(here)
+library(tidyverse)
+library(caret)  
+library(randomForest)
+library(ranger)
+library(kableExtra)
+library(pROC) 
+```
+
+## Importación de datos:
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+```{r}
+dir.create(here("Output/RF", "reduciendo_sobreajuste"), recursive = TRUE, showWarnings = FALSE)
+```
+
+
+## TOTAL_IMPUTAT_MICE
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train i test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ] %>% select(-ID)) 
+test  <- data.frame(imputat_mice_train[muestra, ] %>% select(-ID))
+test_features_final <- data.frame(imputat_mice_test %>% select(-ID))
+```
+
+```{r}
+param_grid <- expand.grid(
+  mtry=c(3,5,7), #variables consideradas en cada corte
+  min_node_size=c(1,5,10,20), #tamaño mínimo de un nodo terminal
+  max_depth = c(5,10,0) #profundidad máxima del árbol (=0 -> ilimitado)
+)
+
+oob_error = rep(NA,nrow(param_grid))
+
+for(i in 1:nrow(param_grid)){
+  
+  modelo <- ranger(
+    formula   = divorced ~ .,
+    data      = train, 
+    mtry      = param_grid$mtry[i],
+    min.node.size = param_grid$min_node_size[i],
+    max.depth = param_grid$max_depth[i],
+    seed      = 123
+  ) 
+  
+  oob_error[i] <- modelo$prediction.error
+}
+
+resultados <- param_grid
+resultados$oob_error <- oob_error
+resultados <- resultados %>% arrange(oob_error)
+mejor <- resultados[1,]
+
+modelo <- ranger(
+    formula   = divorced ~ .,
+    data      = train, 
+    mtry      = mejor$mtry,
+    min.node.size = mejor$min_node_size,
+    max.depth = mejor$max_depth,
+    seed      = 123
+  ) 
+
+pred1 <- predict(modelo, data = test)
+pred1 <- pred1$predictions
+caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+
+pred1_train <- predict(modelo, data = train) 
+pred1_train <- pred1_train$predictions
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+
+modelo_prob <- ranger(
+    formula   = divorced ~ .,
+    data      = train, 
+    mtry      = mejor$mtry,
+    min.node.size = mejor$min_node_size,
+    max.depth = mejor$max_depth,
+    seed      = 123,
+    probability = TRUE
+  ) 
+
+pred1_train_prob <- predict(modelo_prob, data=train)$predictions
+pred1_prob <- predict(modelo_prob, data=test)$predictions
+
+roc(train$divorced, modelo_prob$predictions[, "Sí"], plot = TRUE, print.auc = TRUE) #AUC:0.849
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = pred1_train_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train"
+)
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = pred1_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+)
+
+predicciones_final_mice <- predict(rf, newdata=test_features_final, type="prob")
+predicciones_final_mice <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = predicciones_final_mice[, "Sí"]
+)
+
+write_csv(predicciones_final_mice, here("output/RF/reduciendo_sobreajuste", "prediccions_rf_mice.csv"))
+
+
+```
+
