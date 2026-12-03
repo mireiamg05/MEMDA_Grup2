@@ -69,25 +69,28 @@ test_features_final <- data.frame(imputat_mice_test %>% select(-ID))
 set.seed(123)
 rf <- randomForest(divorced ~ ., data = train) 
 
-plot(rf,main="") # podemos observar como a partir de 200 árboles el error se estabiliza
-legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
-
-# Recalculamos para 200 árboles
-set.seed(123)
-rf <- randomForest(divorced ~ ., data = train, ntree=200)
 rf #100-22.46= 77.54 (100-OOB error)
 
 plot(rf,main="") 
-legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+legend("right", colnames(rf$err.rate), lty = 1:3, col = 1:3)
 
 # Importancia de las variables en la Random Forest
 rf$importance 
 varImpPlot(rf) 
+# Calculamos las predicciones para el conjunto de datos test y hacemos la matriz de confusión
 pred1 <- predict(rf, newdata = test)
-caret::confusionMatrix(pred1, test$divorced,positive="Sí") # accuracy 0.7657         
+caret::confusionMatrix(pred1, test$divorced,positive="Sí") # accuracy 0.7657 
 
+# Calculamos las predicciones para el conjunto train y hacemos la matriz de confusión para compararla con la del conjunto test
+pred1_train_oob <- predict(rf)
+caret::confusionMatrix(pred1_train_oob, train$divorced,positive="Sí") #accuracy: 0.7754
+
+#Por lo tanto este modelo no está en overfitting.
+
+# Predecimos las probabilidades para el conjunto test
 pred1_prob <- predict(rf, newdata=test, type="prob")
 
+# Calculamos la curva ROC
 objeto_roc <- roc(
   response = test$divorced, 
   predictor = pred1_prob[, "Sí"], 
@@ -96,10 +99,12 @@ objeto_roc <- roc(
   col = "darkblue", 
   lwd = 2,
   main="ROC test"
-)
+) # AUC: 0.845
 
+# Predecimos las probabilidades para el conjunto train
 prob_oob <- predict(rf, type="prob")
 
+# Calculamos la curva ROC de train
 objeto_roc <- roc(
   response = train$divorced, 
   predictor = prob_oob[, "Sí"], 
@@ -108,10 +113,7 @@ objeto_roc <- roc(
   col = "darkblue", 
   lwd = 2,
   main="ROC train (OOB)"
-) #ROC: 0.852
-
-pred_oob_clase <- predict(rf)
-caret::confusionMatrix(pred_oob_clase, train$divorced,positive="Sí")
+) #AUC: 0.852
 
 predicciones_final_mice <- predict(rf, newdata=test_features_final, type="prob")
 predicciones_final_mice <- data.frame(
@@ -119,69 +121,73 @@ predicciones_final_mice <- data.frame(
   divorced = predicciones_final_mice[, "Sí"]
 )
 
-write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice2.csv"))
+write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice2.csv")) # Es el predicciones_rf_mice2 porque las predicciones en el test de kaggle se han calculado posteriormente (aunque el modelo se ha creado antes que el que genera las predicciones_rf_mice)
 
 ```
 Podemos observar como 100-error OOB=77.54, muy parecido a la accuracy obtenida con los datos de test 76.57, por lo que el modelo no está en overfitting. Como da una accuracy <80, ajustaremos una random forest usando solo las variables más relevantes según la importancia detectada para ver si reducimos el error OOB (e incrementamos la accuracy del test).
 
 ```{r}
 importancia <- data.frame(rf$importance)
-var <- rownames(importancia %>% filter(MeanDecreaseGini>500))
+var_selec <- rownames(importancia %>% filter(MeanDecreaseGini>500))
 
 set.seed(123)
-rf <- randomForest(divorced ~ age_at_marriage + household_income_usd + financial_stress + criticism + contempt
-                              + defensiveness + stonewalling + repair_attempt_success + positive_negative_ratio + years_married,
-                   data = train, ntrees=200)
+rf <- randomForest(divorced ~ age_at_marriage + household_income_usd + financial_stress + criticism + 
+                              contempt + defensiveness + stonewalling + repair_attempt_success + positive_negative_ratio + years_married,
+                              data = train)
 rf
 plot(rf,main="") 
-legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+legend("right", colnames(rf$err.rate), lty = 1:3, col = 1:3)
 
 # Importancia de las variables en la Random Forest
 rf$importance 
 varImpPlot(rf) 
 pred1 <- predict(rf, newdata = test)
-caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+caret::confusionMatrix(pred1, test$divorced,positive="Sí") #accuracy: 0.7406 
 
-pred1_train <- predict(rf, newdata = train)
-caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+pred1_train <- predict(rf)
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí") #0.7485
 
-# Con este modelo tenemos un OOB error de 25.15, tal que 100-25.15=74.85 mientras que para la base de datos de test hay una accuracy del 74.06% (peor que la obtenida previamente). Recalcularemos random forest usando menos variables (solo las 3 más importantes obtenidas en el modelo con menos variables: years_married, contempt, positive_negative_ratio). El error OOB ha incrementado de 22.73% a 25.2% y después con solo el top3 de variables a 30.83%.
+# Con este modelo tenemos un OOB error de 25.15, tal que 100-25.15=74.85 mientras que para la base de datos de test hay una accuracy del 74.06% (peor que la obtenida previamente). Recalcularemos random forest usando menos variables (solo las 3 más importantes obtenidas en el modelo con menos variables: years_married, contempt, positive_negative_ratio). El error OOB usando solo estas variables ha incrementado de 22.73% a 25.2% y después con solo el top3 de variables más importantes a 30.68% (por lo que da una mejor accuracy el primer modelo que usaba todas las variables).
 
 set.seed(123)
 rf <- randomForest(divorced ~ years_married + contempt + positive_negative_ratio,
-                   data = train, ntrees=200)
+                   data = train)
 rf
 plot(rf,main="") 
-legend("right", colnames(rf$err.rate), lty = 1:5, col = 1:6)
+legend("right", colnames(rf$err.rate), lty = 1:3, col = 1:3)
 
 # Importancia de las variables en la Random Forest
 rf$importance 
 varImpPlot(rf) 
 pred1 <- predict(rf, newdata = test)
-caret::confusionMatrix(pred1, test$divorced,positive="Sí")
+caret::confusionMatrix(pred1, test$divorced,positive="Sí") #accuracy: 0.6882
 
-pred1_train <- predict(rf, newdata = train)
-caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
+pred1_train <- predict(rf)
+caret::confusionMatrix(pred1_train, train$divorced,positive="Sí") #accuracy: 0.6932
 
 ```
 
-Probamos distintos valores de mtry, la mejor accuracy es con mtry=2 y tiene un valor de 0.7732175.
+Probamos distintos valores de mtry, el mejor ROC es con mtry=2 y tiene un valor de 0.8533428.
 ```{r}
-mtry.class <- sqrt(ncol(train) - 1)
-tuneGrid <- data.frame(mtry = floor(c(mtry.class/2, mtry.class, 2*mtry.class)))
-tuneGrid
+train$divorced <- relevel(train$divorced, ref = "Sí")
+test$divorced  <- relevel(test$divorced,  ref = "Sí")
+
+tuneGrid <- data.frame(mtry = c(1,2,3,4,6))
+ctrl <- trainControl(method="cv", number=5, classProbs = TRUE, summaryFunction = twoClassSummary)
 set.seed(123)
-rf.caret <- train(divorced ~ ., data = train,method = "rf",tuneGrid = tuneGrid)
+rf.caret <- train(divorced ~ ., data = train,method = "rf",tuneGrid = tuneGrid, trControl=ctrl, metric="ROC")
 plot(rf.caret) 
 rf.caret
 pred2 <- predict(rf.caret, newdata = test)
-caret::confusionMatrix(pred2, test$divorced,positive="Sí") 
+caret::confusionMatrix(pred2, test$divorced,positive="Sí") #accuracy: 0.7674
 
-pred2_train <- predict(rf.caret, newdata = train)
-caret::confusionMatrix(pred2_train, train$divorced,positive="Sí") 
+pred2_train <- predict(rf.caret$finalModel) #se pone que prediga de rf.caret$finalModel para que haga las predicciones OOB (y no usando todos los árboles)
+caret::confusionMatrix(pred2_train, train$divorced,positive="Sí") #accuracy: 0.7728
+
+# No hay sobreajuste
 
 pred2_prob <- predict(rf.caret, newdata = test, type="prob")
-pred2_train_prob <- predict(rf.caret, newdata = train, type="prob")
+pred2_train_prob <- predict(rf.caret$finalModel, type="prob")
 
 objeto_roc <- roc(
   response = train$divorced, 
@@ -190,8 +196,8 @@ objeto_roc <- roc(
   print.auc = TRUE, 
   col = "darkblue", 
   lwd = 2,
-  main="ROC train"
-) 
+  main="ROC train (OOB)"
+) # 0.850
 
 objeto_roc <- roc(
   response = test$divorced, 
@@ -201,7 +207,7 @@ objeto_roc <- roc(
   col = "darkblue", 
   lwd = 2,
   main="ROC test"
-) #AUC: 0.846
+) #AUC: 0.845
 
 predicciones_final_mice <- predict(rf.caret, newdata=test_features_final, type="prob")
 predicciones_final_mice <- data.frame(
@@ -216,8 +222,11 @@ write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice3.csv")
 
 Lo calculamos con el paquete ranger y con distintas combinaciones de los parámetros:
 ```{r}
-param_grid = expand.grid(num_trees = c(50, 100, 500, 1000, 5000),
-             mtry= c(3, 5, 7, ncol(train)-1),max_depth = c(1, 3, 10, 20))
+param_grid <- expand.grid(
+  mtry=c(2,3,5,7), #variables consideradas en cada corte
+  min_node_size=c(1,5,10,20), #tamaño mínimo de un nodo terminal
+  max_depth = c(5,10,0) #profundidad máxima del árbol (=0 -> ilimitado)
+)
 
 oob_error = rep(NA, nrow(param_grid))
 
@@ -226,8 +235,8 @@ for(i in 1:nrow(param_grid)){
   modelo <- ranger(
     formula   = divorced ~ .,
     data      = train, 
-    num.trees = param_grid$num_trees[i],
     mtry      = param_grid$mtry[i],
+    min.node.size = param_grid$min_node_size[i],
     max.depth = param_grid$max_depth[i],
     seed      = 123
   ) # RF optimizada
@@ -239,40 +248,74 @@ resultados <- param_grid
 resultados$oob_error <- oob_error
 resultados <- resultados %>% arrange(oob_error)
 
-p<-which(resultados[,4]==min(resultados[,4]))
-resultados[p,] 
+head(resultados)
+mejor <- resultados[1,]
 
 # Lo calculamos para los valores de los parámetros que han dado un menor OOB error
 set.seed(123)
 modelo  <- ranger(
   formula   = divorced ~ .,
   data      = train,
-  num.trees = 5000,
-  mtry=3,
-  max.depth = 20,
+  mtry=mejor$mtry,
+  min.node.size = mejor$min_node_size,
+  max.depth = mejor$max_depth,
   importance= "impurity",
   seed      = 123
 )
 
-#tiene un error OOB de 0.22667, 100-22.67=77.33 (similar al accuracy del test)
+#tiene un error OOB de 0.22775, 100-22.775=77.225 (similar al accuracy del test)
 
 pred1 <- predict(modelo, data = test)
 pred1 <- pred1$predictions
 caret::confusionMatrix(pred1, test$divorced,positive="Sí")
 
-# Tiene una accuracy de 0.7615, menor que el primero que habíamos hecho
+# Tiene una accuracy de 0.7623
 
-pred1_train <- predict(modelo, data = train) 
-pred1_train <- pred1_train$predictions
+pred1_train <- modelo$predictions #las predicciones ya estan guardadas en el modelo
 caret::confusionMatrix(pred1_train, train$divorced,positive="Sí")
 
+# No hay sobreajuste
+
+modelo_prob  <- ranger(
+  formula   = divorced ~ .,
+  data      = train,
+  mtry=mejor$mtry,
+  min.node.size = mejor$min_node_size,
+  max.depth = mejor$max_depth,
+  importance= "impurity",
+  seed      = 123,
+  probability = TRUE
+)
+
+pred1_prob <- predict(modelo_prob, data = test)$predictions
+pred1_train_prob <- modelo_prob$predictions
+
+objeto_roc <- roc(
+  response = train$divorced, 
+  predictor = pred1_train_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train (OOB)"
+) # 0.85
+
+objeto_roc <- roc(
+  response = test$divorced, 
+  predictor = pred1_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+) #AUC: 0.844
 
 ```
 
 
-Hacemos con Cross Validation
+Hacemos con Cross Validation con distintos valores de mtry:
 ```{r}
-param_grid = expand.grid(mtry= c(3, 5, 7, ncol(train)-1))
+param_grid = expand.grid(mtry= c(1,2,3,5))
 train_ctrl <- trainControl(method="cv", # type of resampling in this case Cross-Validated
                            number=5,
                            classProbs = T, 
@@ -284,8 +327,6 @@ model_cv_grid <- train(divorced ~ .,
                        metric = "ROC",
                        trControl = train_ctrl, 
                        tuneGrid = param_grid,
-                       # options to be passed to randomForest
-                       ntree = 1000, #Try with 1000 and 5000 
                        keep.forest=TRUE,
                        importance=TRUE)    
 model_cv_grid
@@ -299,19 +340,19 @@ model_cv_grid$results %>%
   geom_line()    
 
 set.seed(123)
-model_final<-randomForest(divorced ~ ., data=train,ntree=1000, mtry=3,importance=TRUE)
+model_final<-randomForest(divorced ~ ., data=train, mtry=3,importance=TRUE)
 summary(model_final) 
 model_final$importance
 varImpPlot(model_final)
 
 pred3<-predict(model_final,newdata=test)
-caret::confusionMatrix(pred3, test$divorced,positive="Sí") # accuracy: 0.7673          
+caret::confusionMatrix(pred3, test$divorced,positive="Sí") # accuracy: 0.7669          
 
-pred3_train <- predict(model_final, newdata=train)
-caret::confusionMatrix(pred3_train, train$divorced,positive="Sí") 
+pred3_train <- predict(model_final)
+caret::confusionMatrix(pred3_train, train$divorced,positive="Sí") # accuracy: 0.7733
 
 pred3_prob <- predict(model_final,newdata=test, type="prob")
-pred3_train_prob <- predict(model_final, newdata=train, type="prob")
+pred3_train_prob <- predict(model_final, type="prob")
 
 objeto_roc <- roc(
   response = train$divorced, 
@@ -320,8 +361,8 @@ objeto_roc <- roc(
   print.auc = TRUE, 
   col = "darkblue", 
   lwd = 2,
-  main="ROC train"
-)
+  main="ROC train (OOB)"
+) #AUC: 0.852
 
 objeto_roc <- roc(
   response = test$divorced, 
@@ -331,7 +372,7 @@ objeto_roc <- roc(
   col = "darkblue", 
   lwd = 2,
   main="ROC test"
-)
+) #AUC:0.846
 
 predicciones_final_mice <- predict(model_final, newdata=test_features_final, type="prob")
 predicciones_final_mice <- data.frame(
@@ -339,7 +380,7 @@ predicciones_final_mice <- data.frame(
   divorced = predicciones_final_mice[, "Sí"]
 )
 
-write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice.csv")) #obtenido un ROC de 0.84151
+write_csv(predicciones_final_mice, here("output/RF", "prediccions_rf_mice.csv")) #obtenido un ROC de 0.84109
 ```
 
 ## TOTAL_SIN_OUTLIERS
