@@ -1,0 +1,208 @@
+---
+title: "10_boosting"
+author: "Clàudia Paredes"
+date: "2026-12-03"
+output: html_document
+---
+
+## Librerías utilitzadas
+
+```{r}
+library(mpae)
+library(caret)
+library(xgboost)
+library(pROC)
+library(dplyr)
+library(readr)
+library(here)
+```
+
+
+# Importamos datos
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+# Base de datos total_imputat_mice
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación tarjet y separación train i test
+df_train_full_mice <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+df_test_comp_mice <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+var_objetivo   <- "divorced"
+clase_positiva <- "Sí"
+clase_negativa <- "No"
+
+set.seed(123)
+itrain <- createDataPartition(df_train_full_mice[[var_objetivo]], p = 0.7, list = FALSE)
+train_raw <- df_train_full_mice[itrain, ]
+test_raw  <- df_train_full_mice[-itrain, ]
+
+formula_x <- as.formula(paste("~ . -", var_objetivo))
+dmy <- dummyVars(formula_x, data = train_raw, fullRank = FALSE)
+
+train_x <- as.data.frame(predict(dmy, newdata = train_raw))
+test_x  <- as.data.frame(predict(dmy, newdata = test_raw))
+
+train <- cbind(train_x, setNames(list(train_raw[[var_objetivo]]), var_objetivo))
+test  <- cbind(test_x,  setNames(list(test_raw[[var_objetivo]]),  var_objetivo))
+
+# ==============================================================================
+# 2. MODELO PERSONALIZADO COMPATIBLE CON XGBOOST 3.x (xgb_fix)
+# ==============================================================================
+xgb_fix <- list(
+  label = "eXtreme Gradient Boosting",
+  library = c("xgboost", "plyr"),
+  type = c("Regression", "Classification"),
+  parameters = data.frame(
+    parameter = c("nrounds", "max_depth", "eta", "gamma", "colsample_bytree", "min_child_weight", "subsample"),
+    class = rep("numeric", 7),
+    label = c("# Boosting Iterations", "Max Tree Depth", "Shrinkage", "Minimum Loss Reduction",
+              "Subsample Ratio of Columns", "Minimum Sum of Instance Weight", "Subsample Percentage")
+  ),
+  grid = function(x, y, len = NULL, search = "grid") {
+    expand.grid(max_depth = c(1, 2), nrounds = c(100, 200), eta = c(0.02, 0.05),
+                gamma = 0.5, colsample_bytree = 0.7, min_child_weight = 3, subsample = 0.7)
+  },
+  fit = function(x, y, wts, param, lev, last, classProbs, ...) {
+    if (!inherits(x, "xgb.DMatrix")) x <- as.matrix(x)
+    params <- list(
+      eta = param$eta, max_depth = param$max_depth, gamma = param$gamma,
+      colsample_bytree = param$colsample_bytree, min_child_weight = param$min_child_weight,
+      subsample = param$subsample, verbosity = 0
+    )
+    if (length(lev) == 2) {
+      params$objective <- "binary:logistic"
+      dat <- xgb.DMatrix(data = x, label = ifelse(y == tail(lev, 1), 1, 0))
+      bst <- xgb.train(params = params, data = dat, nrounds = param$nrounds)
+    } else {
+      params$objective <- "multi:softprob"
+      params$num_class <- length(lev)
+      dat <- xgb.DMatrix(data = x, label = as.numeric(y) - 1)
+      bst <- xgb.train(params = params, data = dat, nrounds = param$nrounds)
+    }
+    list(booster = bst)
+  },
+  predict = function(modelFit, newdata, submodels = NULL) {
+    if (!inherits(newdata, "xgb.DMatrix")) newdata <- xgb.DMatrix(as.matrix(newdata))
+    out <- predict(modelFit$booster, newdata)
+    if (length(modelFit$obsLevels) == 2) {
+      out <- ifelse(out >= 0.5, tail(modelFit$obsLevels, 1), head(modelFit$obsLevels, 1))
+    } else {
+      out <- matrix(out, ncol = length(modelFit$obsLevels), byrow = TRUE)
+      out <- modelFit$obsLevels[apply(out, 1, which.max)]
+    }
+    out
+  },
+  prob = function(modelFit, newdata, submodels = NULL) {
+    if (!inherits(newdata, "xgb.DMatrix")) newdata <- xgb.DMatrix(as.matrix(newdata))
+    out <- predict(modelFit$booster, newdata)
+    if (length(modelFit$obsLevels) == 2) {
+      out <- cbind(1 - out, out)
+      colnames(out) <- modelFit$obsLevels
+    } else {
+      out <- matrix(out, ncol = length(modelFit$obsLevels), byrow = TRUE)
+      colnames(out) <- modelFit$obsLevels
+    }
+    as.data.frame(out)
+  }
+)
+
+# ==============================================================================
+# 3. ENTRENAMIENTO REGULARIZADO (Anti-Overfitting)
+# ==============================================================================
+ctrl_reg <- trainControl(
+  method = "cv",
+  number = 5,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+
+grid_reg <- expand.grid(
+  nrounds = c(100, 200, 300),
+  max_depth = c(1, 2),
+  eta = c(0.02, 0.05),
+  gamma = c(0.5, 1),
+  colsample_bytree = c(0.6, 0.8),
+  min_child_weight = c(3, 5),
+  subsample = 0.7
+)
+
+formula_modelo <- as.formula(paste(var_objetivo, "~ ."))
+
+set.seed(123)
+modelo_xgb <- train(
+  formula_modelo,
+  method = xgb_fix,
+  data = train,
+  trControl = ctrl_reg,
+  tuneGrid = grid_reg,
+  metric = "ROC",
+  na.action = na.pass
+)
+
+print(modelo_xgb)
+
+# ==============================================================================
+# 4. EVALUACIÓN FINAL: MATRIZ DE CONFUSIÓN Y AUC (TRAIN Y TEST)
+# ==============================================================================
+prob_train <- predict(modelo_xgb, newdata = train, type = "prob", na.action = na.pass)
+prob_test  <- predict(modelo_xgb, newdata = test,  type = "prob", na.action = na.pass)
+
+roc_train <- roc(train[[var_objetivo]], prob_train[[clase_positiva]],
+                 levels = c(clase_negativa, clase_positiva), direction = "<",
+                 plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+                 main = "Curva ROC XGBoost - Train", quiet = TRUE)
+
+roc_test  <- roc(test[[var_objetivo]],  prob_test[[clase_positiva]],
+                 levels = c(clase_negativa, clase_positiva), direction = "<",
+                 plot = TRUE, print.auc = TRUE, col = "darkblue", lwd = 2,
+                 main = "Curva ROC XGBoost - Test", quiet = TRUE)
+
+print(paste("AUC TRAIN:", round(auc(roc_train), 4)))
+print(paste("AUC TEST :", round(auc(roc_test), 4)))
+
+pred_test <- predict(modelo_xgb, newdata = test, na.action = na.pass)
+print("=== MATRIZ DE CONFUSIÓN EN TEST ===")
+print(confusionMatrix(pred_test, test[[var_objetivo]], positive = clase_positiva))
+
+# ==============================================================================
+# 5. EXPORTACIÓN DE PREDICCIONES (COMPETICIÓN)
+# ==============================================================================
+comp_x <- as.data.frame(predict(dmy, newdata = df_test_comp %>% select(-ID)))
+prob_comp <- predict(modelo_xgb, newdata = comp_x, type = "prob", na.action = na.pass)
+
+entrega_xgb <- data.frame(
+  ID = df_test_comp$ID,
+  divorced = prob_comp[[clase_positiva]]
+)
+
+write_csv(entrega_xgb, here("output/XGB", "prediccions_xgb_mice.csv"))
+
+
+
+
+
+```
+

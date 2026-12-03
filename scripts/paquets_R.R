@@ -87,3 +87,8 @@ library(e1071)
 library(naivebayes)
 library(klaR)
 library(pROC)
+
+# 10-Boosting
+library(caret)
+library(mpae)
+library(xgboost)
