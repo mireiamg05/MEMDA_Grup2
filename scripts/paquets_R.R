@@ -88,7 +88,7 @@ library(naivebayes)
 library(klaR)
 library(pROC)
 
-# 8-Boosting
+# 10-Boosting
 library(caret)
 library(mpae)
 library(xgboost)
