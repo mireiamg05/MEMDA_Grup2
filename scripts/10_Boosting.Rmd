@@ -32,6 +32,7 @@ train_original <- read_csv(here("data", "train.csv"))
 divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
 divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
 ```
+
 # Base de datos total_imputat_mice
 
 ```{r}
@@ -198,11 +199,234 @@ entrega_xgb <- data.frame(
   divorced = prob_comp[[clase_positiva]]
 )
 
-write_csv(entrega_xgb, here("output/XGB", "prediccions_xgb_mice.csv"))
+write_csv(entrega_xgb, here("output/BOOSTING", "prediccions_xgb_mice.csv"))
+```
 
+# Base de datos total_sin_outliers
 
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[, varCat_out] <- lapply(total_sin_outliers[, varCat_out], factor)
 
+# Recuperación target y separación train y test
+df_train_full_out <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-ID, -origen)
 
+df_test_comp_out <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+itrain_out <- createDataPartition(df_train_full_out[[var_objetivo]], p = 0.7, list = FALSE)
+train_raw_out <- df_train_full_out[itrain_out, ]
+test_raw_out  <- df_train_full_out[-itrain_out, ]
+
+dmy_out <- dummyVars(formula_x, data = train_raw_out, fullRank = FALSE)
+
+train_x_out <- as.data.frame(predict(dmy_out, newdata = train_raw_out))
+test_x_out  <- as.data.frame(predict(dmy_out, newdata = test_raw_out))
+
+train_out <- cbind(train_x_out, setNames(list(train_raw_out[[var_objetivo]]), var_objetivo))
+test_out  <- cbind(test_x_out,  setNames(list(test_raw_out[[var_objetivo]]),  var_objetivo))
+
+# ==============================================================================
+# 3. ENTRENAMIENTO REGULARIZADO (total_sin_outliers)
+# ==============================================================================
+set.seed(123)
+modelo_xgb_out <- train(
+  formula_modelo,
+  method = xgb_fix,
+  data = train_out,
+  trControl = ctrl_reg,
+  tuneGrid = grid_reg,
+  metric = "ROC",
+  na.action = na.pass
+)
+
+print(modelo_xgb_out)
+
+# ==============================================================================
+# 4. EVALUACIÓN FINAL: MATRIZ DE CONFUSIÓN Y AUC (total_sin_outliers)
+# ==============================================================================
+prob_train_out <- predict(modelo_xgb_out, newdata = train_out, type = "prob", na.action = na.pass)
+prob_test_out  <- predict(modelo_xgb_out, newdata = test_out,  type = "prob", na.action = na.pass)
+
+roc_train_out <- roc(train_out[[var_objetivo]], prob_train_out[[clase_positiva]],
+                     levels = c(clase_negativa, clase_positiva), direction = "<",
+                     plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+                     main = "Curva ROC XGBoost - Train (Sin Outliers)", quiet = TRUE)
+
+roc_test_out  <- roc(test_out[[var_objetivo]],  prob_test_out[[clase_positiva]],
+                     levels = c(clase_negativa, clase_positiva), direction = "<",
+                     plot = TRUE, print.auc = TRUE, col = "darkgreen", lwd = 2,
+                     main = "Curva ROC XGBoost - Test (Sin Outliers)", quiet = TRUE)
+
+print(paste("AUC TRAIN (Sin Outliers):", round(auc(roc_train_out), 4)))
+print(paste("AUC TEST  (Sin Outliers):", round(auc(roc_test_out), 4)))
+
+pred_test_out <- predict(modelo_xgb_out, newdata = test_out, na.action = na.pass)
+print("=== MATRIZ DE CONFUSIÓN EN TEST (Sin Outliers) ===")
+print(confusionMatrix(pred_test_out, test_out[[var_objetivo]], positive = clase_positiva))
+
+# ==============================================================================
+# 5. EXPORTACIÓN DE PREDICCIONES (total_sin_outliers)
+# ==============================================================================
+comp_x_out <- as.data.frame(predict(dmy_out, newdata = df_test_comp_out %>% select(-ID)))
+prob_comp_out <- predict(modelo_xgb_out, newdata = comp_x_out, type = "prob", na.action = na.pass)
+
+entrega_xgb_out <- data.frame(
+  ID = df_test_comp_out$ID,
+  divorced = prob_comp_out[[clase_positiva]]
+)
+
+write_csv(entrega_xgb_out, here("output/BOOSTING", "prediccions_xgb_sin_outliers.csv"))
+```
+
+# Base de datos total_engineered_selected
+
+```{r}
+# Recuperación target y separación train y test (sin dummyVars porque las categorías ya son dummies)
+df_train_full_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-ID, -origen)
+
+df_test_comp_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+itrain_eng_sel <- createDataPartition(df_train_full_eng_sel[[var_objetivo]], p = 0.7, list = FALSE)
+train_eng_sel <- df_train_full_eng_sel[itrain_eng_sel, ]
+test_eng_sel  <- df_train_full_eng_sel[-itrain_eng_sel, ]
+
+# ==============================================================================
+# 3. ENTRENAMIENTO REGULARIZADO (total_engineered_selected)
+# ==============================================================================
+set.seed(123)
+modelo_xgb_eng_sel <- train(
+  formula_modelo,
+  method = xgb_fix,
+  data = train_eng_sel,
+  trControl = ctrl_reg,
+  tuneGrid = grid_reg,
+  metric = "ROC",
+  na.action = na.pass
+)
+
+print(modelo_xgb_eng_sel)
+
+# ==============================================================================
+# 4. EVALUACIÓN FINAL: MATRIZ DE CONFUSIÓN Y AUC (total_engineered_selected)
+# ==============================================================================
+prob_train_eng_sel <- predict(modelo_xgb_eng_sel, newdata = train_eng_sel, type = "prob", na.action = na.pass)
+prob_test_eng_sel  <- predict(modelo_xgb_eng_sel, newdata = test_eng_sel,  type = "prob", na.action = na.pass)
+
+roc_train_eng_sel <- roc(train_eng_sel[[var_objetivo]], prob_train_eng_sel[[clase_positiva]],
+                         levels = c(clase_negativa, clase_positiva), direction = "<",
+                         plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+                         main = "Curva ROC XGBoost - Train (Eng. Selected)", quiet = TRUE)
+
+roc_test_eng_sel  <- roc(test_eng_sel[[var_objetivo]],  prob_test_eng_sel[[clase_positiva]],
+                         levels = c(clase_negativa, clase_positiva), direction = "<",
+                         plot = TRUE, print.auc = TRUE, col = "purple", lwd = 2,
+                         main = "Curva ROC XGBoost - Test (Eng. Selected)", quiet = TRUE)
+
+print(paste("AUC TRAIN (Eng. Selected):", round(auc(roc_train_eng_sel), 4)))
+print(paste("AUC TEST  (Eng. Selected):", round(auc(roc_test_eng_sel), 4)))
+
+pred_test_eng_sel <- predict(modelo_xgb_eng_sel, newdata = test_eng_sel, na.action = na.pass)
+print("=== MATRIZ DE CONFUSIÓN EN TEST (Eng. Selected) ===")
+print(confusionMatrix(pred_test_eng_sel, test_eng_sel[[var_objetivo]], positive = clase_positiva))
+
+# ==============================================================================
+# 5. EXPORTACIÓN DE PREDICCIONES (total_engineered_selected)
+# ==============================================================================
+comp_x_eng_sel <- df_test_comp_eng_sel %>% select(-ID)
+prob_comp_eng_sel <- predict(modelo_xgb_eng_sel, newdata = comp_x_eng_sel, type = "prob", na.action = na.pass)
+
+entrega_xgb_eng_sel <- data.frame(
+  ID = df_test_comp_eng_sel$ID,
+  divorced = prob_comp_eng_sel[[clase_positiva]]
+)
+
+write_csv(entrega_xgb_eng_sel, here("output/BOOSTING", "prediccions_xgb_eng_selected.csv"))
+
+```
+
+# Base de datos total_engineered
+
+```{r}
+# Recuperación target y separación train y test (sin dummyVars porque las categorías ya son dummies)
+df_train_full_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-ID, -origen)
+
+df_test_comp_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+itrain_eng <- createDataPartition(df_train_full_eng[[var_objetivo]], p = 0.7, list = FALSE)
+train_eng <- df_train_full_eng[itrain_eng, ]
+test_eng  <- df_train_full_eng[-itrain_eng, ]
+
+# ==============================================================================
+# 3. ENTRENAMIENTO REGULARIZADO (total_engineered)
+# ==============================================================================
+set.seed(123)
+modelo_xgb_eng <- train(
+  formula_modelo,
+  method = xgb_fix,
+  data = train_eng,
+  trControl = ctrl_reg,
+  tuneGrid = grid_reg,
+  metric = "ROC",
+  na.action = na.pass
+)
+
+print(modelo_xgb_eng)
+
+# ==============================================================================
+# 4. EVALUACIÓN FINAL: MATRIZ DE CONFUSIÓN Y AUC (total_engineered)
+# ==============================================================================
+prob_train_eng <- predict(modelo_xgb_eng, newdata = train_eng, type = "prob", na.action = na.pass)
+prob_test_eng  <- predict(modelo_xgb_eng, newdata = test_eng,  type = "prob", na.action = na.pass)
+
+roc_train_eng <- roc(train_eng[[var_objetivo]], prob_train_eng[[clase_positiva]],
+                     levels = c(clase_negativa, clase_positiva), direction = "<",
+                     plot = TRUE, print.auc = TRUE, col = "darkred", lwd = 2,
+                     main = "Curva ROC XGBoost - Train (Engineered)", quiet = TRUE)
+
+roc_test_eng  <- roc(test_eng[[var_objetivo]],  prob_test_eng[[clase_positiva]],
+                     levels = c(clase_negativa, clase_positiva), direction = "<",
+                     plot = TRUE, print.auc = TRUE, col = "darkorange", lwd = 2,
+                     main = "Curva ROC XGBoost - Test (Engineered)", quiet = TRUE)
+
+print(paste("AUC TRAIN (Engineered):", round(auc(roc_train_eng), 4)))
+print(paste("AUC TEST  (Engineered):", round(auc(roc_test_eng), 4)))
+
+pred_test_eng <- predict(modelo_xgb_eng, newdata = test_eng, na.action = na.pass)
+print("=== MATRIZ DE CONFUSIÓN EN TEST (Engineered) ===")
+print(confusionMatrix(pred_test_eng, test_eng[[var_objetivo]], positive = clase_positiva))
+
+# ==============================================================================
+# 5. EXPORTACIÓN DE PREDICCIONES (total_engineered)
+# ==============================================================================
+comp_x_eng <- df_test_comp_eng %>% select(-ID)
+prob_comp_eng <- predict(modelo_xgb_eng, newdata = comp_x_eng, type = "prob", na.action = na.pass)
+
+entrega_xgb_eng <- data.frame(
+  ID = df_test_comp_eng$ID,
+  divorced = prob_comp_eng[[clase_positiva]]
+)
+
+write_csv(entrega_xgb_eng, here("output/BOOSTING", "prediccions_xgb_engineered.csv"))
 
 ```
 
