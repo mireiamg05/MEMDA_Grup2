@@ -650,7 +650,7 @@ resultados <- resultados %>% arrange(oob_error)
 
 mejor <- resultados[1,]
 mejor
-mejor$prediction.error
+mejor$oob_error
 
 # Lo calculamos para los valores de los parámetros que han dado un menor OOB error
 set.seed(123)
@@ -721,5 +721,100 @@ write_csv(predicciones_final_eng, here("output/RF", "prediccions_rf_eng2.csv")) 
 ```
 
 ## Calculando con ranger en total_engineered_selected
+Lo calculamos con el paquete ranger y con distintas combinaciones de los parámetros:
+```{r}
+param_grid = expand.grid(num_trees = c(50, 100, 500, 1000),
+             mtry= c(2, 3, 5, 7, ncol(train_eng_sel)-1),max_depth = c(1, 3, 10, 20))
 
+oob_error = rep(NA, nrow(param_grid))
+
+for(i in 1:nrow(param_grid)){
+  
+  modelo <- ranger(
+    formula   = divorced ~ .,
+    data      = train_eng_sel, 
+    num.trees = param_grid$num_trees[i],
+    mtry      = param_grid$mtry[i],
+    max.depth = param_grid$max_depth[i],
+    seed      = 123
+  ) # RF optimizada
+  
+  oob_error[i] <- modelo$prediction.error
+}
+
+resultados <- param_grid
+resultados$oob_error <- oob_error
+resultados <- resultados %>% arrange(oob_error)
+
+mejor <- resultados[1,]
+mejor
+mejor$oob_error
+
+# Lo calculamos para los valores de los parámetros que han dado un menor OOB error
+set.seed(123)
+modelo  <- ranger(
+  formula   = divorced ~ .,
+  data      = train_eng_sel,
+  num.trees = mejor$num_trees,
+  mtry=mejor$mtry,
+  max.depth = mejor$max_depth,
+  importance= "impurity",
+  seed      = 123
+)
+
+#tiene un error OOB de 
+
+pred8 <- predict(modelo, data = test_eng_sel)$predictions
+caret::confusionMatrix(pred8, test_eng_sel$divorced,positive="Sí") # accuracy: 0.7679
+
+# Tiene una accuracy de 
+
+pred8_train <- modelo$predictions
+caret::confusionMatrix(pred8_train, train_eng_sel$divorced,positive="Sí") #accuracy: 0.7754
+
+# Para calcular las predicciones en probabilidad:
+modelo_prob  <- ranger(
+  formula   = divorced ~ .,
+  data      = train_eng_sel,
+  num.trees = mejor$num_trees,
+  mtry=mejor$mtry,
+  max.depth = mejor$max_depth,
+  importance= "impurity",
+  seed      = 123,
+  probability=TRUE
+)
+
+pred8_prob <- predict(modelo_prob,data=test_eng_sel)$predictions
+pred8_train_prob <- modelo_prob$predictions
+
+objeto_roc <- roc(
+  response = train_eng_sel$divorced, 
+  predictor = pred8_train_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC train"
+) # AUC: 0.853
+
+objeto_roc <- roc(
+  response = test_eng_sel$divorced, 
+  predictor = pred8_prob[, "Sí"], 
+  plot = TRUE, 
+  print.auc = TRUE, 
+  col = "darkblue", 
+  lwd = 2,
+  main="ROC test"
+) # AUC: 0.845
+
+predicciones_finales_eng_sel <- predict(modelo_prob,data=test_features_final_eng_sel)$predictions
+predicciones_final_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = predicciones_finales_eng_sel[, "Sí"]
+)
+
+write_csv(predicciones_final_eng, here("output/RF", "prediccions_rf_eng_sel2.csv")) #obtenido un ROC de 0.84554
+
+
+```
 
