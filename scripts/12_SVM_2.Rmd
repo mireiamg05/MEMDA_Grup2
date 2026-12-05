@@ -1,0 +1,296 @@
+---
+title: "12_SVM.2"
+author: "Mireia Muñoz Gimeno"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías
+
+```{r}
+library(readr)
+library(here)
+library(tidyverse)
+library(e1071)
+library(ggplot2)
+library(caret)
+library(pROC)
+```
+
+# Importación de datos.
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+
+```{r}
+dir.create(here("output", "SVM"), recursive = TRUE, showWarnings = FALSE)
+```
+
+## Rejillas de hiperparámetros.
+
+Probamos los 4 kernels (lineal, polinómico, radial y tangente/sigmoide) con distintos valores de sus parámetros, usando validación cruzada de 5 folds.
+
+```{r}
+ctrl <- tune.control(cross = 5)
+
+rejillas <- list(
+  linear     = list(cost = c(0.001, 0.01, 0.1, 1)),
+  radial     = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1)),
+  polynomial = list(cost = c(0.1, 1, 10), gamma = c(0.01, 0.1), degree = c(2, 3)),
+  sigmoid    = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1))
+)
+```
+
+# TOTAL_SIN_OUTLIERS
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+# Recuperación target y separación train y test
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ] %>% select(-ID)) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ] %>% select(-ID))
+test_features_final_out <- data.frame(test_final_outliers %>% select(-ID))
+```
+
+```{r}
+set.seed(123)
+tune_linear <- tune("svm", divorced ~ ., data = train_out, kernel = "linear", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
+
+tune_radial <- tune("svm", divorced ~ ., data = train_out, kernel = "radial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
+
+tune_poly   <- tune("svm", divorced ~ ., data = train_out, kernel = "polynomial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
+
+tune_sigm   <- tune("svm", divorced ~ ., data = train_out, kernel = "sigmoid", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
+
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_out.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_out.rds")) 
+saveRDS(tune_poly, here("output", "SVM", "tune_poly_out.rds")) 
+saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_out.rds")) 
+
+modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
+                     Polynomial = tune_poly, Sigmoid = tune_sigm)
+
+resumen_kernels <- data.frame(
+  Kernel   = names(modelos_tune),
+  Error_CV = sapply(modelos_tune, function(x) x$best.performance)
+)
+print(resumen_kernels[order(resumen_kernels$Error_CV), ])
+
+ggplot(resumen_kernels, aes(x = reorder(Kernel, Error_CV), y = Error_CV, fill = Kernel)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = round(Error_CV, 4)), vjust = -0.5) +
+  labs(title = "Error (CV 5-folds) por Kernel - total_sin_outliers",
+       x = "Kernel", y = "Error de Clasificación") +
+  theme_bw()
+
+ggplot(data = tune_radial$performances, aes(x = as.factor(cost), y = error, group = as.factor(gamma), color = as.factor(gamma))) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(title = "Error CV vs C y gamma (radial) - total_sin_outliers", x = "Cost (C)", color = "Gamma") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+nombre_ganador <- resumen_kernels$Kernel[which.min(resumen_kernels$Error_CV)]
+cat("\n>>> KERNEL GANADOR:", nombre_ganador, "<<<\n")
+print(modelos_tune[[nombre_ganador]]$best.parameters)
+mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
+```
+
+```{r}
+pred_clase_train <- predict(mejor_svm, train_out)
+pred_prob_train  <- attr(predict(mejor_svm, train_out, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm, test_out)
+pred_prob_test   <- attr(predict(mejor_svm, test_out, probability = TRUE), "probabilities")[, "Sí"]
+
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_out$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_out$divorced,  positive = "Sí")
+print(cm_train$table)
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+roc_train <- roc(response = train_out$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_out$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = paste("Curva ROC - total_sin_outliers - kernel", nombre_ganador),
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# Comprobación de overfitting
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+
+res_out <- data.frame(Base = "total_sin_outliers", Kernel = nombre_ganador,
+                      Error_CV = min(resumen_kernels$Error_CV),
+                      Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
+                      AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+```
+
+Predicciones para Kaggle:
+
+```{r}
+prob_final_out <- attr(predict(mejor_svm, test_features_final_out, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_out <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = prob_final_out
+)
+
+write_csv(predicciones_final_out, here("output/SVM", paste0("prediccions_svm_sin_outliers_", nombre_ganador, ".csv")))
+```
+
+# TOTAL_ENGINEERED_SELECTED
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+# Recuperación target y separación train y test
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% select(-ID)) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
+test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
+```
+
+```{r}
+set.seed(123)
+tune_linear <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "linear", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
+
+tune_radial <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "radial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
+
+tune_poly   <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "polynomial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
+
+tune_sigm   <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "sigmoid", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
+
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_eng_sel.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_eng_sel.rds")) 
+saveRDS(tune_poly, here("output", "SVM", "tune_poly_eng_sel.rds")) 
+saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_eng_sel.rds")) 
+
+modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
+                     Polynomial = tune_poly, Sigmoid = tune_sigm)
+
+resumen_kernels <- data.frame(
+  Kernel   = names(modelos_tune),
+  Error_CV = sapply(modelos_tune, function(x) x$best.performance)
+)
+print(resumen_kernels[order(resumen_kernels$Error_CV), ])
+
+ggplot(resumen_kernels, aes(x = reorder(Kernel, Error_CV), y = Error_CV, fill = Kernel)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = round(Error_CV, 4)), vjust = -0.5) +
+  labs(title = "Error (CV 5-folds) por Kernel - total_engineered_selected",
+       x = "Kernel", y = "Error de Clasificación") +
+  theme_bw()
+
+ggplot(data = tune_radial$performances, aes(x = as.factor(cost), y = error, group = as.factor(gamma), color = as.factor(gamma))) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(title = "Error CV vs C y gamma (radial) - total_engineered_selected", x = "Cost (C)", color = "Gamma") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+nombre_ganador <- resumen_kernels$Kernel[which.min(resumen_kernels$Error_CV)]
+cat("\n>>> KERNEL GANADOR:", nombre_ganador, "<<<\n")
+print(modelos_tune[[nombre_ganador]]$best.parameters)
+mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
+```
+
+```{r}
+pred_clase_train <- predict(mejor_svm, train_eng_sel)
+pred_prob_train  <- attr(predict(mejor_svm, train_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm, test_eng_sel)
+pred_prob_test   <- attr(predict(mejor_svm, test_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng_sel$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng_sel$divorced,  positive = "Sí")
+print(cm_train$table)
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+roc_train <- roc(response = train_eng_sel$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_eng_sel$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = paste("Curva ROC - total_engineered_selected - kernel", nombre_ganador),
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# Comprobación de overfitting
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+
+res_eng_sel <- data.frame(Base = "total_engineered_selected", Kernel = nombre_ganador,
+                          Error_CV = min(resumen_kernels$Error_CV),
+                          Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
+                          AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+```
+
+Predicciones para Kaggle:
+
+```{r}
+prob_final_eng_sel <- attr(predict(mejor_svm, test_features_final_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_eng_sel <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = prob_final_eng_sel
+)
+
+write_csv(predicciones_final_eng_sel, here("output/SVM", paste0("prediccions_svm_eng_sel_", nombre_ganador, ".csv")))
+```

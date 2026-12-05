@@ -1,0 +1,397 @@
+---
+title: "12_SVM.1"
+author: "Mireia Muñoz Gimeno"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías
+
+```{r}
+library(readr)
+library(here)
+library(tidyverse)
+library(e1071)
+library(ggplot2)
+library(caret)
+library(pROC)
+```
+
+# Importación de datos.
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+
+```{r}
+dir.create(here("output", "SVM"), recursive = TRUE, showWarnings = FALSE)
+```
+
+## Rejillas de hiperparámetros.
+
+Probamos los 4 kernels (lineal, polinómico, radial y tangente/sigmoide) con distintos valores de sus parámetros, usando validación cruzada de 5 folds.
+
+```{r}
+ctrl <- tune.control(cross = 5)
+
+rejillas <- list(
+  linear     = list(cost = c(0.001, 0.01, 0.1, 1)),
+  radial     = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1)),
+  polynomial = list(cost = c(0.1, 1, 10), gamma = c(0.01, 0.1), degree = c(2, 3)),
+  sigmoid    = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1))
+)
+```
+
+# TOTAL_IMPUTAT_MICE
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train y test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train_mice <- data.frame(imputat_mice_train[-muestra, ] %>% select(-ID)) 
+test_mice  <- data.frame(imputat_mice_train[muestra, ] %>% select(-ID))
+test_features_final_mice <- data.frame(imputat_mice_test %>% select(-ID))
+```
+
+Ajustamos un SVM con cada kernel y buscamos los mejores parámetros con CV:
+
+```{r}
+set.seed(123)
+tune_linear <- tune("svm", divorced ~ ., data = train_mice, kernel = "linear", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
+
+tune_radial <- tune("svm", divorced ~ ., data = train_mice, kernel = "radial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
+
+tune_poly   <- tune("svm", divorced ~ ., data = train_mice, kernel = "polynomial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
+
+tune_sigm   <- tune("svm", divorced ~ ., data = train_mice, kernel = "sigmoid", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
+
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_mice.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_mice.rds")) 
+saveRDS(tune_poly, here("output", "SVM", "tune_poly_mice.rds")) 
+saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_mice.rds")) 
+
+modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
+                     Polynomial = tune_poly, Sigmoid = tune_sigm)
+
+# Error mínimo de CV de cada kernel
+resumen_kernels <- data.frame(
+  Kernel   = names(modelos_tune),
+  Error_CV = sapply(modelos_tune, function(x) x$best.performance)
+)
+print(resumen_kernels[order(resumen_kernels$Error_CV), ])
+
+ggplot(resumen_kernels, aes(x = reorder(Kernel, Error_CV), y = Error_CV, fill = Kernel)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = round(Error_CV, 4)), vjust = -0.5) +
+  labs(title = "Error (CV 5-folds) por Kernel - total_imputat_mice",
+       x = "Kernel", y = "Error de Clasificación") +
+  theme_bw()
+
+# Error CV vs cost y gamma en el kernel radial
+ggplot(data = tune_radial$performances, aes(x = as.factor(cost), y = error, group = as.factor(gamma), color = as.factor(gamma))) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(title = "Error CV vs C y gamma (radial) - total_imputat_mice", x = "Cost (C)", color = "Gamma") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# Kernel ganador y sus parámetros
+nombre_ganador <- resumen_kernels$Kernel[which.min(resumen_kernels$Error_CV)]
+cat("\n>>> KERNEL GANADOR:", nombre_ganador, "<<<\n")
+print(modelos_tune[[nombre_ganador]]$best.parameters)
+mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
+```
+
+Evaluamos el mejor modelo en train y test:
+
+```{r}
+# Predicciones de clases y probabilidades
+pred_clase_train <- predict(mejor_svm, train_mice)
+pred_prob_train  <- attr(predict(mejor_svm, train_mice, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm, test_mice)
+pred_prob_test   <- attr(predict(mejor_svm, test_mice, probability = TRUE), "probabilities")[, "Sí"]
+
+# Matrices de confusión
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_mice$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_mice$divorced,  positive = "Sí")
+print(cm_train$table)
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+# Curvas ROC y AUC
+roc_train <- roc(response = train_mice$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_mice$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = paste("Curva ROC - total_imputat_mice - kernel", nombre_ganador),
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# Comprobación de overfitting: diferencia entre train y test
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+
+# Guardamos el resultado para la comparación final
+res_mice <- data.frame(Base = "total_imputat_mice", Kernel = nombre_ganador,
+                       Error_CV = min(resumen_kernels$Error_CV),
+                       Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
+                       AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+```
+
+Si la diferencia entre train y test es pequeña (menos de 0.05) no hay overfitting. Si fuera grande, se cambiaría `nombre_ganador` por el segundo mejor kernel del ranking y se repetiría este chunk.
+
+Predicciones para Kaggle:
+
+```{r}
+prob_final_mice <- attr(predict(mejor_svm, test_features_final_mice, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_mice <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = prob_final_mice
+)
+
+write_csv(predicciones_final_mice, here("output/SVM", paste0("prediccions_svm_mice_", nombre_ganador, ".csv")))
+```
+
+# TOTAL_ENGINEERED
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng <- sapply(total_engineered, class)
+varCat_eng <- names(clases_eng)[which(clases_eng %in% c("character"))]
+total_engineered[,varCat_eng] <- lapply(total_engineered[,varCat_eng], factor)
+
+# Recuperación target y separación train y test
+train_original_eng <- total_engineered %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng <- total_engineered %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng <- sample(1:nrow(train_original_eng), size = nrow(train_original_eng)/3) 
+train_eng <- data.frame(train_original_eng[-muestra_eng, ] %>% select(-ID)) 
+test_eng  <- data.frame(train_original_eng[muestra_eng, ] %>% select(-ID))
+test_features_final_eng <- data.frame(test_final_eng %>% select(-ID))
+```
+
+```{r}
+set.seed(123)
+tune_linear <- tune("svm", divorced ~ ., data = train_eng, kernel = "linear", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
+
+tune_radial <- tune("svm", divorced ~ ., data = train_eng, kernel = "radial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
+
+tune_poly   <- tune("svm", divorced ~ ., data = train_eng, kernel = "polynomial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
+
+tune_sigm   <- tune("svm", divorced ~ ., data = train_eng, kernel = "sigmoid", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
+
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_eng.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_eng.rds")) 
+saveRDS(tune_poly, here("output", "SVM", "tune_poly_eng.rds")) 
+saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_eng.rds")) 
+
+modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
+                     Polynomial = tune_poly, Sigmoid = tune_sigm)
+
+resumen_kernels <- data.frame(
+  Kernel   = names(modelos_tune),
+  Error_CV = sapply(modelos_tune, function(x) x$best.performance)
+)
+print(resumen_kernels[order(resumen_kernels$Error_CV), ])
+
+ggplot(resumen_kernels, aes(x = reorder(Kernel, Error_CV), y = Error_CV, fill = Kernel)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = round(Error_CV, 4)), vjust = -0.5) +
+  labs(title = "Error (CV 5-folds) por Kernel - total_engineered",
+       x = "Kernel", y = "Error de Clasificación") +
+  theme_bw()
+
+ggplot(data = tune_radial$performances, aes(x = as.factor(cost), y = error, group = as.factor(gamma), color = as.factor(gamma))) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(title = "Error CV vs C y gamma (radial) - total_engineered", x = "Cost (C)", color = "Gamma") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+nombre_ganador <- resumen_kernels$Kernel[which.min(resumen_kernels$Error_CV)]
+cat("\n>>> KERNEL GANADOR:", nombre_ganador, "<<<\n")
+print(modelos_tune[[nombre_ganador]]$best.parameters)
+mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
+```
+
+```{r}
+pred_clase_train <- predict(mejor_svm, train_eng)
+pred_prob_train  <- attr(predict(mejor_svm, train_eng, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm, test_eng)
+pred_prob_test   <- attr(predict(mejor_svm, test_eng, probability = TRUE), "probabilities")[, "Sí"]
+
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng$divorced,  positive = "Sí")
+print(cm_train$table)
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+roc_train <- roc(response = train_eng$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_eng$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = paste("Curva ROC - total_engineered - kernel", nombre_ganador),
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# Comprobación de overfitting
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+
+res_eng <- data.frame(Base = "total_engineered", Kernel = nombre_ganador,
+                      Error_CV = min(resumen_kernels$Error_CV),
+                      Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
+                      AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+```
+
+Predicciones para Kaggle:
+
+```{r}
+prob_final_eng <- attr(predict(mejor_svm, test_features_final_eng, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_eng <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = prob_final_eng
+)
+
+write_csv(predicciones_final_eng, here("output/SVM", paste0("prediccions_svm_eng_", nombre_ganador, ".csv")))
+```
+
+# Comparación de las 4 bases de datos
+
+Comparamos el mejor kernel de cada base de datos:
+
+```{r}
+comparacion <- rbind(res_mice, res_out, res_eng_sel, res_eng)
+rownames(comparacion) <- NULL
+comparacion$Dif_Acc <- comparacion$Acc_train - comparacion$Acc_test
+comparacion$Dif_AUC <- comparacion$AUC_train - comparacion$AUC_test
+comparacion[order(comparacion$Error_CV), ]
+
+ggplot(comparacion, aes(x = Base, y = AUC_test, fill = Kernel)) +
+  geom_col(width = 0.6) +
+  labs(title = "AUC en test del mejor SVM de cada base de datos", x = "Base de datos", y = "AUC test") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+Elegimos la base de datos y el kernel con menor error CV (comprobando en las columnas `Dif_Acc` y `Dif_AUC` que no haya overfitting).
+
+# Refinamiento de parámetros del mejor modelo
+
+Una vez elegida la mejor base de datos y el mejor kernel, hacemos una búsqueda más fina alrededor de los mejores parámetros. (Ejemplo: kernel radial en total_engineered, con mejores parámetros cost = 1 y gamma = 0.01.)
+
+```{r}
+set.seed(123)
+tune_fino <- tune("svm", divorced ~ ., data = train_eng, kernel = "radial", scale = TRUE,
+                  probability = TRUE, tunecontrol = ctrl,
+                  ranges = list(cost = c(0.25, 0.5, 1, 2, 4), gamma = c(0.0025, 0.005, 0.01, 0.02, 0.04)))
+
+tune_fino$best.parameters
+tune_fino$best.performance   # error CV (comparar con el del grid inicial)
+mejor_svm_fino <- tune_fino$best.model
+```
+
+También probamos el mismo modelo sin escalar las variables:
+
+```{r}
+set.seed(123)
+tune_sin_escalar <- tune("svm", divorced ~ ., data = train_eng, kernel = "radial", scale = FALSE,
+                         probability = TRUE, tunecontrol = ctrl,
+                         ranges = list(cost = c(0.25, 0.5, 1, 2, 4), gamma = c(0.0025, 0.005, 0.01, 0.02, 0.04)))
+
+tune_sin_escalar$best.parameters
+tune_sin_escalar$best.performance
+```
+
+Evaluamos el mejor modelo refinado en train y test (comprobando que no hay overfitting):
+
+```{r}
+pred_clase_train <- predict(mejor_svm_fino, train_eng)
+pred_prob_train  <- attr(predict(mejor_svm_fino, train_eng, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm_fino, test_eng)
+pred_prob_test   <- attr(predict(mejor_svm_fino, test_eng, probability = TRUE), "probabilities")[, "Sí"]
+
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng$divorced,  positive = "Sí")
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+roc_train <- roc(response = train_eng$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_eng$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = "Curva ROC - modelo SVM refinado",
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+```
+
+Predicciones finales para Kaggle con el modelo refinado:
+
+```{r}
+prob_final_global <- attr(predict(mejor_svm_fino, test_features_final_eng, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_global <- data.frame(
+  ID = test_final_eng$ID,
+  divorced = prob_final_global
+)
+
+write_csv(predicciones_final_global, here("output/SVM", "prediccions_svm_refinado.csv"))
+```
