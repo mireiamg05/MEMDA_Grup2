@@ -206,6 +206,8 @@ for (nombre_kernel in names(modelos_tune)) {
   res_out <- rbind(res_out, fila_res)
 }
 
+saveRDS(res_out, here("output", "SVM", "res_out.rds"))
+
 # Pintamos los 4 gráficos ROC juntos en una cuadrícula 2x2
 gridExtra::grid.arrange(grobs = graficos_roc, ncol = 2)
 ```
@@ -377,6 +379,8 @@ for (nombre_kernel in names(modelos_tune)) {
  
   res_eng_sel <- rbind(res_eng_sel, fila_res)
 }
+
+saveRDS(res_eng_sel, here("output", "SVM", "res_eng_sel.rds"))
 
 # Pintamos los 4 gráficos ROC juntos en una cuadrícula 2x2
 gridExtra::grid.arrange(grobs = graficos_roc, ncol = 2)
