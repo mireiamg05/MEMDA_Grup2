@@ -84,7 +84,7 @@ test_features_final_mice <- data.frame(imputat_mice_test %>% select(-ID))
 
 Ajustamos un SVM con cada kernel y buscamos los mejores parámetros con CV:
 
-```{r}
+```{r, eval=FALSE}
 set.seed(123)
 tune_linear <- tune("svm", divorced ~ ., data = train_mice, kernel = "linear", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
@@ -92,16 +92,28 @@ tune_linear <- tune("svm", divorced ~ ., data = train_mice, kernel = "linear", s
 tune_radial <- tune("svm", divorced ~ ., data = train_mice, kernel = "radial", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
 
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_mice.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_mice.rds")) 
+```
+
+```{r, eval=FALSE}
+set.seed(123)
+
 tune_poly   <- tune("svm", divorced ~ ., data = train_mice, kernel = "polynomial", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
 
 tune_sigm   <- tune("svm", divorced ~ ., data = train_mice, kernel = "sigmoid", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
 
-saveRDS(tune_linear, here("output", "SVM", "tune_linear_mice.rds")) 
-saveRDS(tune_radial, here("output", "SVM", "tune_radial_mice.rds")) 
 saveRDS(tune_poly, here("output", "SVM", "tune_poly_mice.rds")) 
 saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_mice.rds")) 
+```
+
+```{r}
+tune_linear <- readRDS(here("output", "SVM", "tune_linear_mice.rds"))
+tune_radial <- readRDS(here("output", "SVM", "tune_radial_mice.rds"))
+tune_poly   <- readRDS(here("output", "SVM", "tune_poly_mice.rds"))
+tune_sigm   <- readRDS(here("output", "SVM", "tune_sigm_mice.rds"))
 
 modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
                      Polynomial = tune_poly, Sigmoid = tune_sigm)
@@ -135,44 +147,67 @@ print(modelos_tune[[nombre_ganador]]$best.parameters)
 mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
 ```
 
-Evaluamos el mejor modelo en train y test:
+Evaluamos los modelos en train y test:
 
 ```{r}
-# Predicciones de clases y probabilidades
-pred_clase_train <- predict(mejor_svm, train_mice)
-pred_prob_train  <- attr(predict(mejor_svm, train_mice, probability = TRUE), "probabilities")[, "Sí"]
-pred_clase_test  <- predict(mejor_svm, test_mice)
-pred_prob_test   <- attr(predict(mejor_svm, test_mice, probability = TRUE), "probabilities")[, "Sí"]
+res_mice <- data.frame()
+graficos_roc <- list()
 
-# Matrices de confusión
-cm_train <- confusionMatrix(data = pred_clase_train, reference = train_mice$divorced, positive = "Sí")
-cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_mice$divorced,  positive = "Sí")
-print(cm_train$table)
-print(cm_train$overall[c("Accuracy", "Kappa")])
-print(cm_test)
+for (nombre_kernel in names(modelos_tune)) {
+  modelo_actual   <- modelos_tune[[nombre_kernel]]$best.model
+  error_cv_actual <- modelos_tune[[nombre_kernel]]$best.performance
+  
+  # Predicciones
+  pred_clase_train <- predict(modelo_actual, train_mice)
+  pred_prob_train  <- attr(predict(modelo_actual, train_mice, probability = TRUE), "probabilities")[, "Sí"]
+  pred_clase_test  <- predict(modelo_actual, test_mice)
+  pred_prob_test   <- attr(predict(modelo_actual, test_mice, probability = TRUE), "probabilities")[, "Sí"]
+  
+  # Matrices de confusión
+  cm_train <- confusionMatrix(data = pred_clase_train, reference = train_mice$divorced, positive = "Sí")
+  cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_mice$divorced,  positive = "Sí")
+  
+  cat("\n--- Matriz Confusión Train ---\n")
+  print(cm_train$table)
+  print(cm_train$overall[c("Accuracy", "Kappa")])
+  
+  cat("\n--- Matriz Confusión Test ---\n")
+  print(cm_test)
+  
+  # Curvas ROC y AUC
+  roc_train <- roc(response = train_mice$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+  roc_test  <- roc(response = test_mice$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+  cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+  
+  # Guardamos el gráfico en la lista en lugar de imprimirlo dentro del bucle
+  graficos_roc[[nombre_kernel]] <- ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+    geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+    labs(title = paste("Kernel", nombre_kernel),
+         subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+         color = "Conjunto") +
+    theme_bw() +
+    theme(legend.position = "bottom")
+  
+  # Overfitting
+  cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+  cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+  
+  # Guardar métricas
+  fila_res <- data.frame(
+    Base      = "total_imputat_mice",
+    Kernel    = nombre_kernel,
+    Error_CV  = error_cv_actual,
+    Acc_train = as.numeric(cm_train$overall["Accuracy"]),
+    Acc_test  = as.numeric(cm_test$overall["Accuracy"]),
+    AUC_train = as.numeric(auc(roc_train)),
+    AUC_test  = as.numeric(auc(roc_test))
+  )
+  
+  res_mice <- rbind(res_mice, fila_res)
+}
 
-# Curvas ROC y AUC
-roc_train <- roc(response = train_mice$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
-roc_test  <- roc(response = test_mice$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
-cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
-
-ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
-  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
-  labs(title = paste("Curva ROC - total_imputat_mice - kernel", nombre_ganador),
-       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
-       color = "Conjunto") +
-  theme_bw() +
-  theme(legend.position = "bottom")
-
-# Comprobación de overfitting: diferencia entre train y test
-cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
-cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
-
-# Guardamos el resultado para la comparación final
-res_mice <- data.frame(Base = "total_imputat_mice", Kernel = nombre_ganador,
-                       Error_CV = min(resumen_kernels$Error_CV),
-                       Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
-                       AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+# Pintamos los 4 gráficos ROC juntos en una cuadrícula 2x2
+gridExtra::grid.arrange(grobs = graficos_roc, ncol = 2)
 ```
 
 Si la diferencia entre train y test es pequeña (menos de 0.05) no hay overfitting. Si fuera grande, se cambiaría `nombre_ganador` por el segundo mejor kernel del ranking y se repetiría este chunk.
@@ -180,14 +215,22 @@ Si la diferencia entre train y test es pequeña (menos de 0.05) no hay overfitti
 Predicciones para Kaggle:
 
 ```{r}
-prob_final_mice <- attr(predict(mejor_svm, test_features_final_mice, probability = TRUE), "probabilities")[, "Sí"]
-predicciones_final_mice <- data.frame(
-  ID = imputat_mice_test$ID,
-  divorced = prob_final_mice
-)
-
-write_csv(predicciones_final_mice, here("output/SVM", paste0("prediccions_svm_mice_", nombre_ganador, ".csv")))
+for (nombre_kernel in names(modelos_tune)) {
+  
+  modelo_actual <- modelos_tune[[nombre_kernel]]$best.model
+  
+  prob_final_mice <- attr(predict(modelo_actual, test_features_final_mice, probability = TRUE), "probabilities")[, "Sí"]
+  
+  predicciones_final_mice <- data.frame(
+    ID = imputat_mice_test$ID,
+    divorced = prob_final_mice
+  )
+  
+  ruta_salida <- here("output/SVM", paste0("prediccions_svm_mice_", tolower(nombre_kernel), ".csv"))
+  write_csv(predicciones_final_mice, ruta_salida)
+}
 ```
+
 
 # TOTAL_ENGINEERED
 
@@ -214,7 +257,7 @@ test_eng  <- data.frame(train_original_eng[muestra_eng, ] %>% select(-ID))
 test_features_final_eng <- data.frame(test_final_eng %>% select(-ID))
 ```
 
-```{r}
+```{r, eval=FALSE}
 set.seed(123)
 tune_linear <- tune("svm", divorced ~ ., data = train_eng, kernel = "linear", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$linear)
@@ -222,19 +265,30 @@ tune_linear <- tune("svm", divorced ~ ., data = train_eng, kernel = "linear", sc
 tune_radial <- tune("svm", divorced ~ ., data = train_eng, kernel = "radial", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$radial)
 
-tune_poly   <- tune("svm", divorced ~ ., data = train_eng, kernel = "polynomial", scale = TRUE,
-                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
+saveRDS(tune_linear, here("output", "SVM", "tune_linear_eng.rds")) 
+saveRDS(tune_radial, here("output", "SVM", "tune_radial_eng.rds")) 
+```
 
+```{r, eval=FALSE}
+set.seed(123)
+
+#tune_poly   <- tune("svm", divorced ~ ., data = train_eng, kernel = "polynomial", scale = TRUE,
+                    probability = TRUE, tunecontrol = ctrl, ranges = rejillas$polynomial)
 tune_sigm   <- tune("svm", divorced ~ ., data = train_eng, kernel = "sigmoid", scale = TRUE,
                     probability = TRUE, tunecontrol = ctrl, ranges = rejillas$sigmoid)
 
-saveRDS(tune_linear, here("output", "SVM", "tune_linear_eng.rds")) 
-saveRDS(tune_radial, here("output", "SVM", "tune_radial_eng.rds")) 
-saveRDS(tune_poly, here("output", "SVM", "tune_poly_eng.rds")) 
-saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_eng.rds")) 
 
-modelos_tune <- list(Linear = tune_linear, Radial = tune_radial,
-                     Polynomial = tune_poly, Sigmoid = tune_sigm)
+#saveRDS(tune_poly, here("output", "SVM", "tune_poly_eng.rds")) 
+saveRDS(tune_sigm, here("output", "SVM", "tune_sigm_eng.rds")) 
+```
+
+
+```{r}
+tune_linear <- readRDS(here("output", "SVM", "tune_linear_eng.rds"))
+tune_radial <- readRDS(here("output", "SVM", "tune_radial_eng.rds"))
+tune_sigm   <- readRDS(here("output", "SVM", "tune_sigm_eng.rds"))
+
+modelos_tune <- list(Linear = tune_linear, Radial = tune_radial, Sigmoid = tune_sigm)
 
 resumen_kernels <- data.frame(
   Kernel   = names(modelos_tune),
@@ -263,40 +317,91 @@ mejor_svm <- modelos_tune[[nombre_ganador]]$best.model
 ```
 
 ```{r}
-pred_clase_train <- predict(mejor_svm, train_eng)
-pred_prob_train  <- attr(predict(mejor_svm, train_eng, probability = TRUE), "probabilities")[, "Sí"]
-pred_clase_test  <- predict(mejor_svm, test_eng)
-pred_prob_test   <- attr(predict(mejor_svm, test_eng, probability = TRUE), "probabilities")[, "Sí"]
+res_eng <- data.frame()
+graficos_roc <- list()
 
-cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng$divorced, positive = "Sí")
-cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng$divorced,  positive = "Sí")
-print(cm_train$table)
-print(cm_train$overall[c("Accuracy", "Kappa")])
-print(cm_test)
+for (nombre_kernel in names(modelos_tune)) {
+  modelo_actual   <- modelos_tune[[nombre_kernel]]$best.model
+  error_cv_actual <- modelos_tune[[nombre_kernel]]$best.performance
 
-roc_train <- roc(response = train_eng$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
-roc_test  <- roc(response = test_eng$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
-cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+  # Predicciones
+  pred_clase_train <- predict(modelo_actual, train_eng)
+  pred_prob_train  <- attr(predict(modelo_actual, train_eng, probability = TRUE), "probabilities")[, "Sí"]
+  pred_clase_test  <- predict(modelo_actual, test_eng)
+  pred_prob_test   <- attr(predict(modelo_actual, test_eng, probability = TRUE), "probabilities")[, "Sí"]
 
-ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
-  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
-  labs(title = paste("Curva ROC - total_engineered - kernel", nombre_ganador),
-       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
-       color = "Conjunto") +
-  theme_bw() +
-  theme(legend.position = "bottom")
+  # Matrices de confusión
+  cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng$divorced, positive = "Sí")
+  cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng$divorced,  positive = "Sí")
 
-# Comprobación de overfitting
-cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
-cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+  cat("\n=====", nombre_kernel, "=====\n")
+  cat("\n--- Matriz Confusión Train ---\n")
+  print(cm_train$table)
+  print(cm_train$overall[c("Accuracy", "Kappa")])
 
-res_eng <- data.frame(Base = "total_engineered", Kernel = nombre_ganador,
-                      Error_CV = min(resumen_kernels$Error_CV),
-                      Acc_train = cm_train$overall["Accuracy"], Acc_test = cm_test$overall["Accuracy"],
-                      AUC_train = as.numeric(auc(roc_train)), AUC_test = as.numeric(auc(roc_test)))
+  cat("\n--- Matriz Confusión Test ---\n")
+  print(cm_test)
+
+  # Curvas ROC y AUC
+  roc_train <- roc(response = train_eng$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+  roc_test  <- roc(response = test_eng$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+  cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+  # Guardamos el gráfico en la lista en lugar de imprimirlo dentro del bucle
+  graficos_roc[[nombre_kernel]] <- ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+    geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+    labs(title = paste("Kernel", nombre_kernel),
+         subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+         color = "Conjunto") +
+    theme_bw() +
+    theme(legend.position = "bottom")
+
+  # Overfitting
+  cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+  cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+
+  # Guardar métricas
+  fila_res <- data.frame(
+    Base      = "total_engineered",
+    Kernel    = nombre_kernel,
+    Error_CV  = error_cv_actual,
+    Acc_train = as.numeric(cm_train$overall["Accuracy"]),
+    Acc_test  = as.numeric(cm_test$overall["Accuracy"]),
+    AUC_train = as.numeric(auc(roc_train)),
+    AUC_test  = as.numeric(auc(roc_test))
+  )
+  fila_res$Dif_Acc <- fila_res$Acc_train - fila_res$Acc_test
+  fila_res$Dif_AUC <- fila_res$AUC_train - fila_res$AUC_test
+
+  res_eng <- rbind(res_eng, fila_res)
+}
 ```
 
+```{r}
+# Pintamos los gráficos ROC juntos (con 3 kernels queda un hueco libre en la cuadrícula 2x2)
+gridExtra::grid.arrange(grobs = graficos_roc, ncol = 2)
+```
+
+
 Predicciones para Kaggle:
+
+```{r}
+for (nombre_kernel in names(modelos_tune)) {
+  
+  modelo_actual <- modelos_tune[[nombre_kernel]]$best.model
+  
+  prob_final_eng <- attr(predict(modelo_actual, test_features_final_eng, probability = TRUE), "probabilities")[, "Sí"]
+  
+  predicciones_final_eng <- data.frame(
+    ID = test_final_eng$ID,
+    divorced = prob_final_eng
+  )
+  
+  ruta_salida <- here("output/SVM", paste0("prediccions_svm_eng_", tolower(nombre_kernel), ".csv"))
+  write_csv(predicciones_final_eng, ruta_salida)
+}
+```
+
 
 ```{r}
 prob_final_eng <- attr(predict(mejor_svm, test_features_final_eng, probability = TRUE), "probabilities")[, "Sí"]
