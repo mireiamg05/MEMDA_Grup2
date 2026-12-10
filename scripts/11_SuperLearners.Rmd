@@ -1,0 +1,164 @@
+---
+title: "11_SuperLearners"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías
+```{r, warning=F, message=F}
+library(SuperLearner)
+library(tidyverse)
+library(MASS)
+library(caret)
+library(pROC)
+library(arm)
+library(here)
+```
+
+
+# Importación de datos:
+
+```{r}
+# Importamos todas las bases de datos
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+total_sin_outliers <- read_csv(here("data", "total_sin_outliers.csv"))
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+total_engineered <- read_csv(here("data", "total_engineered.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% dplyr::select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## Crear carpeta de salida
+
+```{r}
+dir.create(here("output", "SuperLearners"), recursive = TRUE, showWarnings = FALSE)
+```
+
+
+## TOTAL_IMPUTAT_MICE
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train y test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ] %>% dplyr::select(-ID)) 
+test  <- data.frame(imputat_mice_train[muestra, ] %>% dplyr::select(-ID))
+test_features_final <- data.frame(imputat_mice_test %>% dplyr::select(-ID))
+
+# Target Y codificado estrictamente como numérico 0 y 1 (requisito de SuperLearner)
+train$divorced <- as.numeric(ifelse(train$divorced=="Sí",1,0))
+test$divorced <- as.numeric(ifelse(test$divorced=="Sí",1,0))
+
+y_train <- train$divorced
+y_test  <- test$divorced
+
+# Matriz de predictores X (convierte factores a columnas 0/1 para evitar errores en wrappers)
+x_train <- as.data.frame(model.matrix(divorced ~ . - 1, data = train))
+x_test  <- as.data.frame(model.matrix(divorced ~ . - 1, data = test))
+
+# Arreglamos los nombres de x_train y x_test porque sinó dan problemas en SL.ranger
+names(x_train) <- make.names(names(x_train), unique = T)
+names(x_test) <- make.names(names(x_test), unique = T)
+```
+
+```{r}
+### 2. ENTRENAMIENTO DEL SUPERLEARNER (Clasificación Binaria)
+
+libreria_clf <- c("SL.ranger", "SL.glm", "SL.bayesglm", "SL.ipredbagg", "SL.xgboost", "SL.svm") # poner los modelos a competir
+
+set.seed(123)
+sl_clf1 <- SuperLearner(
+  Y = y_train,
+  X = x_train,
+  family = binomial(),           # Obligatorio para clasificación binaria (0/1)
+  SL.library = libreria_clf,
+  cvControl = list(V = 5)        # Validación cruzada de 5 pliegues para calcular pesos
+)
+
+print(sl_clf1)
+
+```
+
+```{r}
+# 3. PREDICCIÓN Y EVALUACIÓN EN TEST: ACCURACY Y CURVA ROC / AUC
+pred_sl1 <- predict.SuperLearner(sl_clf1, newdata = x_test)
+probs_test1 <- as.vector(pred_sl1$pred)  # Probabilidades predichas de clase 1
+
+# Con los datos del train
+pred_sl1_train <- sl_clf1$Z %*% sl_clf1$coef 
+# sl_clf1$coef: pesos de cada modelo 
+# sl_clf1$Z: probabilidad de cada modelo cuando la observación estaba fuera del entrenamiento
+
+probs_train1 <- as.vector(pred_sl1_train)
+
+# A) ACCURACY Y MATRIZ DE CONFUSIÓN (Umbral 0.5)
+clases_pred1 <- factor(ifelse(probs_test1 >= 0.5, 1, 0), levels = c(0, 1)) # se debe decidir el punto de corte
+clases_real1 <- factor(y_test, levels = c(0, 1))
+
+cm1 <- confusionMatrix(clases_pred1, clases_real1, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TEST) ===") 
+print(cm1$table)
+print(paste("Accuracy en Test:", round(cm1$overall["Accuracy"], 4)))
+
+# Con los datos del train
+clases_pred1_train <- factor(ifelse(probs_train1>=0.5,1,0), levels=c(0,1)) # se debe decidir el punto de corte
+clases_real1_train <- factor(y_train, levels = c(0,1))
+
+cm1_train <- confusionMatrix(clases_pred1_train, clases_real1_train, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TRAIN) ===") 
+print(cm1_train$table)
+print(paste("Accuracy en train:", round(cm1_train$overall["Accuracy"], 4)))
+
+
+# B) CURVA ROC Y AUC
+roc_obj1 <- roc(response = y_test, predictor = probs_test1, levels = c(0, 1), direction = "<")
+print(paste("AUC en Test:", round(auc(roc_obj1), 4)))
+
+plot(roc_obj1, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner (AUC = ", round(auc(roc_obj1), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+# Con los datos del train
+roc_obj1_train <- roc(response = y_train, predictor = probs_train1, levels = c(0, 1), direction = "<")
+print(paste("AUC en train:", round(auc(roc_obj1_train), 4)))
+
+plot(roc_obj1_train, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner train (AUC = ", round(auc(roc_obj1_train), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+
+# Predecimos con los datos test de kaggle
+x_test_features_final <- as.data.frame(model.matrix( ~ . - 1, data = test_features_final))
+names(x_test_features_final) <- make.names(names(x_test_features_final), unique = T)
+
+pred_sl1_test <- predict.SuperLearner(sl_clf1, newdata = x_test_features_final)
+probs_test1_final <- as.vector(pred_sl1_test$pred)  # Probabilidades predichas de clase 1
+
+predicciones_final_mice <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = probs_test1_final
+)
+
+write_csv(predicciones_final_mice, here("output/SuperLearners", "prediccions_superlearners_mice1.csv"))
+```
+
