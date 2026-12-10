@@ -209,3 +209,4 @@ predicciones_final_global <- data.frame(
 
 write_csv(predicciones_final_global, here("output/SVM", "prediccions_svm_refinado.csv"))
 ```
+
