@@ -206,6 +206,9 @@ for (nombre_kernel in names(modelos_tune)) {
   res_mice <- rbind(res_mice, fila_res)
 }
 
+
+saveRDS(res_mice, here("output", "SVM", "res_mice.rds"))
+
 # Pintamos los 4 gráficos ROC juntos en una cuadrícula 2x2
 gridExtra::grid.arrange(grobs = graficos_roc, ncol = 2)
 ```
@@ -375,6 +378,8 @@ for (nombre_kernel in names(modelos_tune)) {
 
   res_eng <- rbind(res_eng, fila_res)
 }
+
+saveRDS(res_eng,  here("output", "SVM", "res_eng.rds"))
 ```
 
 ```{r}
@@ -402,16 +407,6 @@ for (nombre_kernel in names(modelos_tune)) {
 }
 ```
 
-
-```{r}
-prob_final_eng <- attr(predict(mejor_svm, test_features_final_eng, probability = TRUE), "probabilities")[, "Sí"]
-predicciones_final_eng <- data.frame(
-  ID = test_final_eng$ID,
-  divorced = prob_final_eng
-)
-
-write_csv(predicciones_final_eng, here("output/SVM", paste0("prediccions_svm_eng_", nombre_ganador, ".csv")))
-```
 
 # Comparación de las 4 bases de datos
 
