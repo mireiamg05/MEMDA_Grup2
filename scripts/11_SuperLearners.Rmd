@@ -84,7 +84,7 @@ names(x_test) <- make.names(names(x_test), unique = T)
 ```{r}
 ### 2. ENTRENAMIENTO DEL SUPERLEARNER (Clasificación Binaria)
 
-libreria_clf <- c("SL.ranger", "SL.glm", "SL.bayesglm", "SL.ipredbagg", "SL.xgboost", "SL.svm") # poner los modelos a competir
+libreria_clf <- c("SL.ranger", "SL.glm", "SL.bayesglm", "SL.ipredbagg", "SL.xgboost", "SL.svm") # modelos usados
 
 set.seed(123)
 sl_clf1 <- SuperLearner(
@@ -162,3 +162,122 @@ predicciones_final_mice <- data.frame(
 write_csv(predicciones_final_mice, here("output/SuperLearners", "prediccions_superlearners_mice1.csv"))
 ```
 
+## TOTAL_SIN_OUTLIERS
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_out <- sapply(total_sin_outliers, class)
+varCat_out <- names(clases_out)[which(clases_out %in% c("character"))]
+total_sin_outliers[,varCat_out] <- lapply(total_sin_outliers[,varCat_out], factor)
+
+# Recuperación target y separación train y test
+train_original_outliers <- total_sin_outliers %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+test_final_outliers <- total_sin_outliers %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra_out <- sample(1:nrow(train_original_outliers), size = nrow(train_original_outliers)/3) 
+train_out <- data.frame(train_original_outliers[-muestra_out, ] %>% dplyr::select(-ID)) 
+test_out  <- data.frame(train_original_outliers[muestra_out, ] %>% dplyr::select(-ID))
+test_features_final_out <- data.frame(test_final_outliers %>% dplyr::select(-ID))
+
+# Target Y codificado estrictamente como numérico 0 y 1 (requisito de SuperLearner)
+train_out$divorced <- as.numeric(ifelse(train_out$divorced=="Sí",1,0))
+test_out$divorced <- as.numeric(ifelse(test_out$divorced=="Sí",1,0))
+
+y_train_out <- train_out$divorced
+y_test_out  <- test_out$divorced
+
+# Matriz de predictores X (convierte factores a columnas 0/1 para evitar errores en wrappers)
+x_train_out <- as.data.frame(model.matrix(divorced ~ . - 1, data = train_out))
+x_test_out  <- as.data.frame(model.matrix(divorced ~ . - 1, data = test_out))
+
+# Arreglamos los nombres de x_train y x_test porque sinó dan problemas en SL.ranger
+names(x_train_out) <- make.names(names(x_train_out), unique = T)
+names(x_test_out) <- make.names(names(x_test_out), unique = T)
+```
+
+```{r}
+### 2. ENTRENAMIENTO DEL SUPERLEARNER (Clasificación Binaria)
+
+libreria_clf <- c("SL.ranger", "SL.glm", "SL.bayesglm", "SL.ipredbagg", "SL.xgboost", "SL.svm") # modelos usados
+
+set.seed(123)
+sl_clf2 <- SuperLearner(
+  Y = y_train_out,
+  X = x_train_out,
+  family = binomial(),           # Obligatorio para clasificación binaria (0/1)
+  SL.library = libreria_clf,
+  cvControl = list(V = 5)        # Validación cruzada de 5 pliegues para calcular pesos
+)
+
+print(sl_clf2)
+
+```
+
+```{r}
+# 3. PREDICCIÓN Y EVALUACIÓN EN TEST: ACCURACY Y CURVA ROC / AUC
+pred_sl2 <- predict.SuperLearner(sl_clf2, newdata = x_test_out)
+probs_test2 <- as.vector(pred_sl2$pred)  # Probabilidades predichas de clase 1
+
+# Con los datos del train
+pred_sl2_train <- sl_clf2$Z %*% sl_clf2$coef 
+# sl_clf2$coef: pesos de cada modelo 
+# sl_clf2$Z: probabilidad de cada modelo cuando la observación estaba fuera del entrenamiento
+
+probs_train2 <- as.vector(pred_sl2_train)
+
+# A) ACCURACY Y MATRIZ DE CONFUSIÓN (Umbral 0.5)
+clases_pred2 <- factor(ifelse(probs_test2 >= 0.5, 1, 0), levels = c(0, 1)) 
+clases_real2 <- factor(y_test_out, levels = c(0, 1))
+
+cm2 <- confusionMatrix(clases_pred2, clases_real2, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TEST) ===") 
+print(cm2$table)
+print(paste("Accuracy en Test:", round(cm2$overall["Accuracy"], 4)))
+
+# Con los datos del train
+clases_pred2_train <- factor(ifelse(probs_train2>=0.5,1,0), levels=c(0,1)) 
+clases_real2_train <- factor(y_train_out, levels = c(0,1))
+
+cm2_train <- confusionMatrix(clases_pred2_train, clases_real2_train, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TRAIN) ===") 
+print(cm2_train$table)
+print(paste("Accuracy en train:", round(cm2_train$overall["Accuracy"], 4)))
+
+
+# B) CURVA ROC Y AUC
+roc_obj2 <- roc(response = y_test_out, predictor = probs_test2, levels = c(0, 1), direction = "<")
+print(paste("AUC en Test:", round(auc(roc_obj2), 4)))
+
+plot(roc_obj2, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner (AUC = ", round(auc(roc_obj2), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+# Con los datos del train
+roc_obj2_train <- roc(response = y_train_out, predictor = probs_train2, levels = c(0, 1), direction = "<")
+print(paste("AUC en train:", round(auc(roc_obj2_train), 4)))
+
+plot(roc_obj2_train, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner train (AUC = ", round(auc(roc_obj2_train), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+
+# Predecimos con los datos test de kaggle
+x_test_features_final_out <- as.data.frame(model.matrix( ~ . - 1, data = test_features_final_out))
+names(x_test_features_final_out) <- make.names(names(x_test_features_final_out), unique = T)
+
+pred_sl2_test <- predict.SuperLearner(sl_clf2, newdata = x_test_features_final_out)
+probs_test2_final <- as.vector(pred_sl2_test$pred)  # Probabilidades predichas de clase 1
+
+predicciones_final_mice2 <- data.frame(
+  ID = test_final_outliers$ID,
+  divorced = probs_test2_final
+)
+
+write_csv(predicciones_final_mice2, here("output/SuperLearners", "prediccions_superlearners_mice2.csv"))
+```
