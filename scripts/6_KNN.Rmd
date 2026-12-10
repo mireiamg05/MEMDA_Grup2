@@ -1,6 +1,6 @@
 ---
 title: "6_Knn"
-author: "Laia de Cabanyes Gras"
+author: ""
 output: html_document
 ---
 
