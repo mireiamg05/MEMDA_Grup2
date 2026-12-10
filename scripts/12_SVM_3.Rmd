@@ -1,0 +1,192 @@
+---
+title: "12_SVM_3"
+author: "Mireia Muñoz Gimeno"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Comparación de las 4 bases de datos
+
+```{r}
+res_mice <- readRDS(here("output", "SVM", "res_mice.rds"))
+res_eng  <- readRDS(here("output", "SVM", "res_eng.rds"))
+res_out <- readRDS(here("output", "SVM", "res_out.rds"))
+res_eng_sel  <- readRDS(here("output", "SVM", "res_eng_sel.rds"))
+
+res_eng <- res_eng[, c("Base", "Kernel", "Error_CV", "Acc_train", "Acc_test", "AUC_train", "AUC_test")]
+```
+
+
+Comparamos el mejor kernel de cada base de datos:
+
+```{r}
+comparacion <- rbind(res_mice, res_out, res_eng_sel, res_eng)
+rownames(comparacion) <- NULL
+comparacion$Dif_Acc <- comparacion$Acc_train - comparacion$Acc_test
+comparacion$Dif_AUC <- comparacion$AUC_train - comparacion$AUC_test
+comparacion[order(comparacion$Error_CV), ]
+
+ggplot(comparacion, aes(x = Base, y = AUC_test, fill = Kernel)) +
+  geom_col(width = 0.6) +
+  labs(title = "AUC en test del mejor SVM de cada base de datos", x = "Base de datos", y = "AUC test") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+Elegimos la base de datos y el kernel con menor error CV (comprobando en las columnas `Dif_Acc` y `Dif_AUC` que no haya overfitting).
+
+# Refinamiento de parámetros del mejor modelo
+
+El mejor modelo por error CV es el **kernel radial en total_engineered_selected** (error CV = 0.2174), sin señales de overfitting. Hacemos una búsqueda más fina alrededor de sus mejores parámetros, multiplicando el `cost` y el `gamma` óptimos por 0.5, 1 y 2.
+
+```{r}
+total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+
+# Convertimos variables categóricas (character) a factor
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+# Recuperación target y separación train y test
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% select(-ID)) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
+test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
+```
+
+
+```{r}
+tune_radial_eng_sel <- readRDS(here("output", "SVM", "tune_radial_eng_sel.rds"))
+tune_radial_eng_sel$best.parameters
+mejor_cost  <- tune_radial_eng_sel$best.parameters$cost
+mejor_gamma <- tune_radial_eng_sel$best.parameters$gamma
+```
+
+```{r, eval=FALSE}
+set.seed(123)
+tune_fino <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "radial", scale = TRUE,
+                  probability = TRUE, tunecontrol = ctrl,
+                  ranges = list(cost  = mejor_cost  * c(0.5, 1, 2),
+                                gamma = mejor_gamma * c(0.5, 1, 2)))
+
+saveRDS(tune_fino, here("output", "SVM", "tune_fino_eng_sel.rds"))
+```
+
+```{r}
+tune_fino <- readRDS(here("output", "SVM", "tune_fino_eng_sel.rds"))
+
+cat("Grid inicial -> error CV:", round(tune_radial_eng_sel$best.performance, 4), "\n")
+print(tune_radial_eng_sel$best.parameters)
+cat("\nGrid fino -> error CV:", round(tune_fino$best.performance, 4), "\n")
+print(tune_fino$best.parameters)
+
+ggplot(data = tune_fino$performances,
+       aes(x = as.factor(round(cost, 3)), y = error,
+           group = as.factor(round(gamma, 5)), color = as.factor(round(gamma, 5)))) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(title = "Error CV vs C y gamma (radial, grid fino) - total_engineered_selected",
+       x = "Cost (C)", color = "Gamma") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+mejor_svm_fino <- tune_fino$best.model
+```
+
+También probamos el mismo modelo sin escalar las variables (con los mejores parámetros del grid inicial): SI DA TIEMPO
+
+```{r, eval=FALSE}
+set.seed(123)
+tune_sin_escalar <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "radial", scale = FALSE,
+                         probability = TRUE, tunecontrol = ctrl,
+                         ranges = list(cost = mejor_cost, gamma = mejor_gamma))
+
+saveRDS(tune_sin_escalar, here("output", "SVM", "tune_sin_escalar_eng_sel.rds"))
+```
+
+```{r, eval=FALSE}
+tune_sin_escalar <- readRDS(here("output", "SVM", "tune_sin_escalar_eng_sel.rds"))
+
+cat("Con escalado (grid inicial) -> error CV:", round(tune_radial_eng_sel$best.performance, 4), "\n")
+cat("Sin escalado (mismos parámetros) -> error CV:", round(tune_sin_escalar$best.performance, 4), "\n")
+```
+
+Evaluamos el modelo refinado en train y test (comprobando que no hay overfitting):
+
+```{r}
+pred_clase_train <- predict(mejor_svm_fino, train_eng_sel)
+pred_prob_train  <- attr(predict(mejor_svm_fino, train_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+pred_clase_test  <- predict(mejor_svm_fino, test_eng_sel)
+pred_prob_test   <- attr(predict(mejor_svm_fino, test_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+
+cm_train <- confusionMatrix(data = pred_clase_train, reference = train_eng_sel$divorced, positive = "Sí")
+cm_test  <- confusionMatrix(data = pred_clase_test,  reference = test_eng_sel$divorced,  positive = "Sí")
+print(cm_train$overall[c("Accuracy", "Kappa")])
+print(cm_test)
+
+roc_train <- roc(response = train_eng_sel$divorced, predictor = pred_prob_train, levels = c("No", "Sí"), quiet = TRUE)
+roc_test  <- roc(response = test_eng_sel$divorced,  predictor = pred_prob_test,  levels = c("No", "Sí"), quiet = TRUE)
+cat("\nAUC Train:", round(auc(roc_train), 4), "| AUC Test:", round(auc(roc_test), 4), "\n")
+
+ggroc(list(Train = roc_train, Test = roc_test), size = 1) +
+  geom_abline(intercept = 1, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(title = "Curva ROC - SVM radial refinado - total_engineered_selected",
+       subtitle = paste0("AUC Train = ", round(auc(roc_train), 3), " | AUC Test = ", round(auc(roc_test), 3)),
+       color = "Conjunto") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+cat("Diferencia accuracy (train - test):", round(cm_train$overall["Accuracy"] - cm_test$overall["Accuracy"], 4), "\n")
+cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), "\n")
+```
+
+Comparamos el modelo inicial con el refinado:
+
+```{r}
+# Modelo inicial (radial, grid inicial) ya evaluado en la comparación
+inicial <- res_eng_sel[res_eng_sel$Kernel == "Radial", c("Kernel", "Error_CV", "Acc_train", "Acc_test", "AUC_train", "AUC_test")]
+inicial$Modelo <- "Radial inicial"
+
+refinado <- data.frame(Kernel = "Radial", Error_CV = tune_fino$best.performance,
+                       Acc_train = as.numeric(cm_train$overall["Accuracy"]),
+                       Acc_test  = as.numeric(cm_test$overall["Accuracy"]),
+                       AUC_train = as.numeric(auc(roc_train)),
+                       AUC_test  = as.numeric(auc(roc_test)),
+                       Modelo = "Radial refinado")
+
+comparacion_refinado <- rbind(inicial, refinado)
+comparacion_refinado$Dif_Acc <- comparacion_refinado$Acc_train - comparacion_refinado$Acc_test
+comparacion_refinado$Dif_AUC <- comparacion_refinado$AUC_train - comparacion_refinado$AUC_test
+comparacion_refinado
+```
+
+Predicciones finales para Kaggle con el modelo refinado:
+
+```{r}
+prob_final_global <- attr(predict(mejor_svm_fino, test_features_final_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
+predicciones_final_global <- data.frame(
+  ID = test_final_eng_sel$ID,
+  divorced = prob_final_global
+)
+
+write_csv(predicciones_final_global, here("output/SVM", "prediccions_svm_refinado.csv"))
+```
