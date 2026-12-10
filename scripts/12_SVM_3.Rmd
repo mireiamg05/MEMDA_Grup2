@@ -9,6 +9,19 @@ output: html_document
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
+## Librerías
+
+```{r}
+library(readr)
+library(here)
+library(tidyverse)
+library(e1071)
+library(ggplot2)
+library(caret)
+library(pROC)
+```
+
+
 # Comparación de las 4 bases de datos
 
 ```{r}
@@ -80,6 +93,18 @@ tune_radial_eng_sel$best.parameters
 mejor_cost  <- tune_radial_eng_sel$best.parameters$cost
 mejor_gamma <- tune_radial_eng_sel$best.parameters$gamma
 ```
+
+```{r}
+ctrl <- tune.control(cross = 5)
+
+rejillas <- list(
+  linear     = list(cost = c(0.001, 0.01, 0.1, 1)),
+  radial     = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1)),
+  polynomial = list(cost = c(0.1, 1, 10), gamma = c(0.01, 0.1), degree = c(2, 3)),
+  sigmoid    = list(cost = c(0.1, 1, 10), gamma = c(0.001, 0.01, 0.1))
+)
+```
+
 
 ```{r, eval=FALSE}
 set.seed(123)
