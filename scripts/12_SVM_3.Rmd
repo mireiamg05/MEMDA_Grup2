@@ -35,7 +35,6 @@ res_eng <- res_eng[, c("Base", "Kernel", "Error_CV", "Acc_train", "Acc_test", "A
 
 
 Comparamos el mejor kernel de cada base de datos:
-
 ```{r}
 comparacion <- rbind(res_mice, res_out, res_eng_sel, res_eng)
 rownames(comparacion) <- NULL
@@ -52,10 +51,10 @@ ggplot(comparacion, aes(x = Base, y = AUC_test, fill = Kernel)) +
 
 Elegimos la base de datos y el kernel con menor error CV (comprobando en las columnas `Dif_Acc` y `Dif_AUC` que no haya overfitting).
 
+
 # Refinamiento de parámetros del mejor modelo
 
 El mejor modelo por error CV es el **kernel radial en total_engineered_selected** (error CV = 0.2174), sin señales de overfitting. Hacemos una búsqueda más fina alrededor de sus mejores parámetros, multiplicando el `cost` y el `gamma` óptimos por 0.5, 1 y 2.
-
 ```{r}
 total_engineered_selected <- read_csv(here("data", "total_engineered_selected.csv"))
 
@@ -85,7 +84,6 @@ train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% selec
 test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
 test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
 ```
-
 
 ```{r}
 tune_radial_eng_sel <- readRDS(here("output", "SVM", "tune_radial_eng_sel.rds"))
@@ -137,8 +135,7 @@ ggplot(data = tune_fino$performances,
 mejor_svm_fino <- tune_fino$best.model
 ```
 
-También probamos el mismo modelo sin escalar las variables (con los mejores parámetros del grid inicial): SI DA TIEMPO
-
+También probamos el mismo modelo sin escalar las variables (con los mejores parámetros del grid inicial):
 ```{r, eval=FALSE}
 set.seed(123)
 tune_sin_escalar <- tune("svm", divorced ~ ., data = train_eng_sel, kernel = "radial", scale = FALSE,
@@ -156,7 +153,6 @@ cat("Sin escalado (mismos parámetros) -> error CV:", round(tune_sin_escalar$bes
 ```
 
 Evaluamos el modelo refinado en train y test (comprobando que no hay overfitting):
-
 ```{r}
 pred_clase_train <- predict(mejor_svm_fino, train_eng_sel)
 pred_prob_train  <- attr(predict(mejor_svm_fino, train_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
@@ -185,7 +181,6 @@ cat("Diferencia AUC (train - test):", round(auc(roc_train) - auc(roc_test), 4), 
 ```
 
 Comparamos el modelo inicial con el refinado:
-
 ```{r}
 # Modelo inicial (radial, grid inicial) ya evaluado en la comparación
 inicial <- res_eng_sel[res_eng_sel$Kernel == "Radial", c("Kernel", "Error_CV", "Acc_train", "Acc_test", "AUC_train", "AUC_test")]
@@ -205,7 +200,6 @@ comparacion_refinado
 ```
 
 Predicciones finales para Kaggle con el modelo refinado:
-
 ```{r}
 prob_final_global <- attr(predict(mejor_svm_fino, test_features_final_eng_sel, probability = TRUE), "probabilities")[, "Sí"]
 predicciones_final_global <- data.frame(
@@ -215,3 +209,4 @@ predicciones_final_global <- data.frame(
 
 write_csv(predicciones_final_global, here("output/SVM", "prediccions_svm_refinado.csv"))
 ```
+
