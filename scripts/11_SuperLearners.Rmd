@@ -296,17 +296,17 @@ total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,
 train_original_eng_sel <- total_engineered_selected %>% 
   filter(origen == "train") %>%
   left_join(divorced_df, by = "ID") %>% 
-  select(-origen)
+  dplyr::select(-origen)
 
 test_final_eng_sel <- total_engineered_selected %>% 
   filter(origen == "test") %>% 
-  select(-origen)
+  dplyr::select(-origen)
 
 set.seed(123)
 muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
-train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% select(-ID)) 
-test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
-test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% dplyr::select(-ID)) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% dplyr::select(-ID))
+test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% dplyr::select(-ID))
 
 # Target Y codificado estrictamente como numérico 0 y 1 (requisito de SuperLearner)
 train_eng_sel$divorced <- as.numeric(ifelse(train_eng_sel$divorced=="Sí",1,0))
