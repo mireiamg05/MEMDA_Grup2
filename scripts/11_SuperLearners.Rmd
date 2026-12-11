@@ -238,7 +238,7 @@ clases_real2 <- factor(y_test_out, levels = c(0, 1))
 cm2 <- confusionMatrix(clases_pred2, clases_real2, positive = "1")
 print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TEST) ===") 
 print(cm2$table)
-print(paste("Accuracy en Test:", round(cm2$overall["Accuracy"], 4)))
+print(paste("Accuracy en Test:", round(cm2$overall["Accuracy"], 4))) #0.7726
 
 # Con los datos del train
 clases_pred2_train <- factor(ifelse(probs_train2>=0.5,1,0), levels=c(0,1)) 
@@ -247,20 +247,20 @@ clases_real2_train <- factor(y_train_out, levels = c(0,1))
 cm2_train <- confusionMatrix(clases_pred2_train, clases_real2_train, positive = "1")
 print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TRAIN) ===") 
 print(cm2_train$table)
-print(paste("Accuracy en train:", round(cm2_train$overall["Accuracy"], 4)))
+print(paste("Accuracy en train:", round(cm2_train$overall["Accuracy"], 4))) #0.7835
 
 
 # B) CURVA ROC Y AUC
 roc_obj2 <- roc(response = y_test_out, predictor = probs_test2, levels = c(0, 1), direction = "<")
-print(paste("AUC en Test:", round(auc(roc_obj2), 4)))
+print(paste("AUC en Test:", round(auc(roc_obj2), 4))) #0.8555
 
 plot(roc_obj2, col = "#1b9e77", lwd = 2,
      main = paste0("Curva ROC SuperLearner (AUC = ", round(auc(roc_obj2), 3), ")"))
-abline(a = 0, b = 1, lty = 2, col = "gray50")
+abline(a = 0, b = 1, lty = 2, col = "gray50") 
 
 # Con los datos del train
 roc_obj2_train <- roc(response = y_train_out, predictor = probs_train2, levels = c(0, 1), direction = "<")
-print(paste("AUC en train:", round(auc(roc_obj2_train), 4)))
+print(paste("AUC en train:", round(auc(roc_obj2_train), 4))) #0.8642
 
 plot(roc_obj2_train, col = "#1b9e77", lwd = 2,
      main = paste0("Curva ROC SuperLearner train (AUC = ", round(auc(roc_obj2_train), 3), ")"))
@@ -279,5 +279,54 @@ predicciones_final_mice2 <- data.frame(
   divorced = probs_test2_final
 )
 
-write_csv(predicciones_final_mice2, here("output/SuperLearners", "prediccions_superlearners_mice2.csv"))
+write_csv(predicciones_final_mice2, here("output/SuperLearners", "prediccions_superlearners_mice2.csv")) #predicciones sin los valores más extremos
+write_csv(predicciones_final_mice2, here("output/SuperLearners", "prediccions_superlearners_out1.csv")) #predicciones sin los valores más extremos, es la misma que prediccions_superlearners_mice2.csv
+
 ```
+
+
+# TOTAL_ENGINEERED_SELECTED
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases_eng_sel <- sapply(total_engineered_selected, class)
+varCat_eng_sel <- names(clases_eng_sel)[which(clases_eng_sel %in% c("character"))]
+total_engineered_selected[,varCat_eng_sel] <- lapply(total_engineered_selected[,varCat_eng_sel], factor)
+
+# Recuperación target y separación train y test
+train_original_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  select(-origen)
+
+test_final_eng_sel <- total_engineered_selected %>% 
+  filter(origen == "test") %>% 
+  select(-origen)
+
+set.seed(123)
+muestra_eng_sel <- sample(1:nrow(train_original_eng_sel), size = nrow(train_original_eng_sel)/3) 
+train_eng_sel <- data.frame(train_original_eng_sel[-muestra_eng_sel, ] %>% select(-ID)) 
+test_eng_sel  <- data.frame(train_original_eng_sel[muestra_eng_sel, ] %>% select(-ID))
+test_features_final_eng_sel <- data.frame(test_final_eng_sel %>% select(-ID))
+
+# Target Y codificado estrictamente como numérico 0 y 1 (requisito de SuperLearner)
+train_eng_sel$divorced <- as.numeric(ifelse(train_eng_sel$divorced=="Sí",1,0))
+test_eng_sel$divorced <- as.numeric(ifelse(test_eng_sel$divorced=="Sí",1,0))
+
+y_train_eng_sel <- train_eng_sel$divorced
+y_test_eng_sel  <- test_eng_sel$divorced
+
+# Matriz de predictores X (convierte factores a columnas 0/1 para evitar errores en wrappers)
+x_train_eng_sel <- as.data.frame(model.matrix(divorced ~ . - 1, data = train_eng_sel))
+x_test_eng_sel  <- as.data.frame(model.matrix(divorced ~ . - 1, data = test_eng_sel))
+
+# Arreglamos los nombres de x_train y x_test porque sinó dan problemas en SL.ranger
+names(x_train_eng_sel) <- make.names(names(x_train_eng_sel), unique = T)
+names(x_test_eng_sel) <- make.names(names(x_test_eng_sel), unique = T)
+
+
+```
+
+```{r}
+
+```
+
