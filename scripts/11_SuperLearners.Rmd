@@ -629,7 +629,7 @@ predicciones_final_mice3 <- data.frame(
   divorced = probs_test5_final
 )
 
-write_csv(predicciones_final_mice3, here("output/SuperLearners", "prediccions_superlearners_mice_personalizado1.csv")) # da un AUC: 
+write_csv(predicciones_final_mice3, here("output/SuperLearners", "prediccions_superlearners_mice_personalizado1.csv")) # da un AUC: 0.85862
 ```
 
 
