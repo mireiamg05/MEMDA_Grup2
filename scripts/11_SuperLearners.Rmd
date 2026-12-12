@@ -552,6 +552,19 @@ sl_clf5 <- SuperLearner(
 
 print(sl_clf5)
 
+resultat <- data.frame(
+  noms=names(sl_clf5$coef),
+  coeficients=as.numeric(sl_clf5$coef),
+  risk=as.numeric(sl_clf5$cvRisk)
+)
+
+kable(resultat)
+
+library(kableExtra)
+resultat <- resultat %>% dplyr::filter(coeficients>0) %>% arrange(desc(coeficients))
+kable(resultat)
+
+write.csv(resultat, here("output/SuperLearners", "taula_resultats_coef_risk_millor_superlearner.csv"))
 ```
 
 
