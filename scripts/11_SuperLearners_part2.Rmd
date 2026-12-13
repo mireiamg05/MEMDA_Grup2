@@ -1,0 +1,173 @@
+---
+title: "11_SuperLearners_part2"
+author: "Laia de Cabanyes Gras"
+date: "2026-12-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Librerías
+```{r, warning=F, message=F}
+library(SuperLearner)
+library(tidyverse)
+library(MASS)
+library(caret)
+library(pROC)
+library(arm)
+library(here)
+```
+
+# Importación de datos:
+
+```{r}
+# Importamos base de datos imputat_mice
+total_imputat_mice <- read_csv(here("data", "total_imputat_mice.csv"))
+
+# Importamos train original
+train_original <- read_csv(here("data", "train.csv"))
+divorced_df <- train_original %>% dplyr::select(ID, divorced) # seleccionamos variables ID, divorced para hacer join con train
+divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("No", "Sí")) # pasamos variable a factor con categorías Sí/No
+```
+
+## TOTAL_IMPUTAT_MICE
+
+```{r}
+# Convertimos variables categóricas (character) a factor
+clases <- sapply(total_imputat_mice, class)
+varCat <- names(clases)[which(clases %in% c("character"))]
+total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+
+# Recuperación target y separación train y test
+imputat_mice_train <- total_imputat_mice %>% 
+  filter(origen == "train") %>%
+  left_join(divorced_df, by = "ID") %>% 
+  dplyr::select(-origen)
+
+imputat_mice_test <- total_imputat_mice %>% 
+  filter(origen == "test") %>% 
+  dplyr::select(-origen)
+
+set.seed(123)
+muestra <- sample(1:nrow(imputat_mice_train), size = nrow(imputat_mice_train)/3) 
+train <- data.frame(imputat_mice_train[-muestra, ] %>% dplyr::select(-ID)) 
+test  <- data.frame(imputat_mice_train[muestra, ] %>% dplyr::select(-ID))
+test_features_final <- data.frame(imputat_mice_test %>% dplyr::select(-ID))
+
+# Target Y codificado estrictamente como numérico 0 y 1 (requisito de SuperLearner)
+train$divorced <- as.numeric(ifelse(train$divorced=="Sí",1,0))
+test$divorced <- as.numeric(ifelse(test$divorced=="Sí",1,0))
+
+y_train <- train$divorced
+y_test  <- test$divorced
+
+# Matriz de predictores X (convierte factores a columnas 0/1 para evitar errores en wrappers)
+x_train <- as.data.frame(model.matrix(divorced ~ . - 1, data = train))
+x_test  <- as.data.frame(model.matrix(divorced ~ . - 1, data = test))
+
+# Arreglamos los nombres de x_train y x_test porque sinó dan problemas en SL.ranger
+names(x_train) <- make.names(names(x_train), unique = T)
+names(x_test) <- make.names(names(x_test), unique = T)
+```
+
+```{r}
+xgb_pers <- create.Learner("SL.xgboost", tune = list(max_depth = c(1,2,3), shrinkage = c(0.05,0.1,0.15)), detailed_names = T)
+
+
+### 2. ENTRENAMIENTO DEL SUPERLEARNER (Clasificación Binaria)
+
+libreria_clf3 <- c("SL.glm", "SL.xgboost", "SL.svm", xgb_pers$names) # modelos usados
+
+set.seed(123)
+sl_clf6 <- SuperLearner(
+  Y = y_train,
+  X = x_train,
+  family = binomial(),           # Obligatorio para clasificación binaria (0/1)
+  SL.library = libreria_clf3,
+  cvControl = list(V = 5)        # Validación cruzada de 5 pliegues para calcular pesos
+)
+
+print(sl_clf6)
+
+resultat <- data.frame(
+  noms=names(sl_clf6$coef),
+  coeficients=as.numeric(sl_clf6$coef),
+  risk=as.numeric(sl_clf6$cvRisk)
+)
+
+write.csv(resultat, here("output/SuperLearners", "taula_resultats_tots_coef_risk_millor_superlearner_part2.csv"))
+
+library(kableExtra)
+kable(resultat)
+
+resultat <- resultat %>% dplyr::filter(coeficients>0) %>% arrange(desc(coeficients))
+kable(resultat)
+
+write.csv(resultat, here("output/SuperLearners", "taula_resultats_coef_risk_millor_superlearner_part2.csv"))
+
+```
+
+```{r}
+# 3. PREDICCIÓN Y EVALUACIÓN EN TEST: ACCURACY Y CURVA ROC / AUC
+pred_sl6 <- predict.SuperLearner(sl_clf6, newdata = x_test)
+probs_test6 <- as.vector(pred_sl6$pred)  # Probabilidades predichas de clase 1
+
+# Con los datos del train
+pred_sl6_train <- sl_clf6$Z %*% sl_clf6$coef 
+# sl_clf6$coef: pesos de cada modelo 
+# sl_clf6$Z: probabilidad de cada modelo cuando la observación estaba fuera del entrenamiento
+
+probs_train6 <- as.vector(pred_sl6_train)
+
+# A) ACCURACY Y MATRIZ DE CONFUSIÓN (Umbral 0.5)
+clases_pred6 <- factor(ifelse(probs_test6 >= 0.5, 1, 0), levels = c(0, 1))
+clases_real6 <- factor(y_test, levels = c(0, 1))
+
+cm6 <- confusionMatrix(clases_pred6, clases_real6, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TEST) ===") 
+print(cm6$table)
+print(paste("Accuracy en Test:", round(cm6$overall["Accuracy"], 4))) #0.7731
+
+# Con los datos del train
+clases_pred6_train <- factor(ifelse(probs_train6>=0.5,1,0), levels=c(0,1)) 
+clases_real6_train <- factor(y_train, levels = c(0,1))
+
+cm6_train <- confusionMatrix(clases_pred6_train, clases_real6_train, positive = "1")
+print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TRAIN) ===") 
+print(cm6_train$table)
+print(paste("Accuracy en train:", round(cm6_train$overall["Accuracy"], 4))) #0.7841
+
+
+# B) CURVA ROC Y AUC
+roc_obj6 <- roc(response = y_test, predictor = probs_test6, levels = c(0, 1), direction = "<")
+print(paste("AUC en Test:", round(auc(roc_obj6), 4))) #0.8568
+
+plot(roc_obj6, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner (AUC = ", round(auc(roc_obj6), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+# Con los datos del train
+roc_obj6_train <- roc(response = y_train, predictor = probs_train6, levels = c(0, 1), direction = "<")
+print(paste("AUC en train:", round(auc(roc_obj6_train), 4))) #0.8651
+
+plot(roc_obj6_train, col = "#1b9e77", lwd = 2,
+     main = paste0("Curva ROC SuperLearner train (AUC = ", round(auc(roc_obj6_train), 3), ")"))
+abline(a = 0, b = 1, lty = 2, col = "gray50")
+
+
+# Predecimos con los datos test de kaggle
+x_test_features_final <- as.data.frame(model.matrix( ~ . - 1, data = test_features_final))
+names(x_test_features_final) <- make.names(names(x_test_features_final), unique = T)
+
+pred_sl6_test <- predict.SuperLearner(sl_clf6, newdata = x_test_features_final)
+probs_test6_final <- as.vector(pred_sl6_test$pred)  # Probabilidades predichas de clase 1
+
+predicciones_final_mice6 <- data.frame(
+  ID = imputat_mice_test$ID,
+  divorced = probs_test6_final
+)
+
+write_csv(predicciones_final_mice6, here("output/SuperLearners", "prediccions_superlearners_mice_personalizado2.csv")) # da un AUC: 0.85885
+```
