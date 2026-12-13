@@ -118,7 +118,7 @@ clases_real1 <- factor(y_test, levels = c(0, 1))
 cm1 <- confusionMatrix(clases_pred1, clases_real1, positive = "1")
 print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TEST) ===") 
 print(cm1$table)
-print(paste("Accuracy en Test:", round(cm1$overall["Accuracy"], 4)))
+print(paste("Accuracy en Test:", round(cm1$overall["Accuracy"], 4))) #0.7726
 
 # Con los datos del train
 clases_pred1_train <- factor(ifelse(probs_train1>=0.5,1,0), levels=c(0,1)) # se debe decidir el punto de corte
@@ -127,12 +127,12 @@ clases_real1_train <- factor(y_train, levels = c(0,1))
 cm1_train <- confusionMatrix(clases_pred1_train, clases_real1_train, positive = "1")
 print("=== MATRIZ DE CONFUSIÓN Y ACCURACY (TRAIN) ===") 
 print(cm1_train$table)
-print(paste("Accuracy en train:", round(cm1_train$overall["Accuracy"], 4)))
+print(paste("Accuracy en train:", round(cm1_train$overall["Accuracy"], 4))) #0.7835
 
 
 # B) CURVA ROC Y AUC
 roc_obj1 <- roc(response = y_test, predictor = probs_test1, levels = c(0, 1), direction = "<")
-print(paste("AUC en Test:", round(auc(roc_obj1), 4)))
+print(paste("AUC en Test:", round(auc(roc_obj1), 4))) #0.8555
 
 plot(roc_obj1, col = "#1b9e77", lwd = 2,
      main = paste0("Curva ROC SuperLearner (AUC = ", round(auc(roc_obj1), 3), ")"))
@@ -140,7 +140,7 @@ abline(a = 0, b = 1, lty = 2, col = "gray50")
 
 # Con los datos del train
 roc_obj1_train <- roc(response = y_train, predictor = probs_train1, levels = c(0, 1), direction = "<")
-print(paste("AUC en train:", round(auc(roc_obj1_train), 4)))
+print(paste("AUC en train:", round(auc(roc_obj1_train), 4))) #0.8642
 
 plot(roc_obj1_train, col = "#1b9e77", lwd = 2,
      main = paste0("Curva ROC SuperLearner train (AUC = ", round(auc(roc_obj1_train), 3), ")"))
