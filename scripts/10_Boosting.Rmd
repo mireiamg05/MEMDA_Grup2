@@ -39,13 +39,13 @@ divorced_df$divorced <- factor(divorced_df$divorced, levels=c(0,1), labels = c("
 # Convertimos variables categóricas (character) a factor
 clases <- sapply(total_imputat_mice, class)
 varCat <- names(clases)[which(clases %in% c("character"))]
-total_imputat_mice[,varCat] <- lapply(total_imputat_mice[,varCat], factor)
+total_imputat_mice[, varCat] <- lapply(total_imputat_mice[, varCat], factor)
 
-# Recuperación tarjet y separación train i test
+# Recuperación target y separación train y test
 df_train_full_mice <- total_imputat_mice %>% 
   filter(origen == "train") %>%
   left_join(divorced_df, by = "ID") %>% 
-  select(-origen)
+  select(-ID, -origen)
 
 df_test_comp_mice <- total_imputat_mice %>% 
   filter(origen == "test") %>% 
@@ -60,8 +60,9 @@ itrain <- createDataPartition(df_train_full_mice[[var_objetivo]], p = 0.7, list 
 train_raw <- df_train_full_mice[itrain, ]
 test_raw  <- df_train_full_mice[-itrain, ]
 
-formula_x <- as.formula(paste("~ . -", var_objetivo))
-dmy <- dummyVars(formula_x, data = train_raw, fullRank = FALSE)
+# Codificar variables categóricas a numéricas (One-Hot Encoding) solo sobre predictores
+predictores_x <- setdiff(names(train_raw), var_objetivo)
+dmy <- dummyVars(~ ., data = train_raw[, predictores_x, drop = FALSE], fullRank = FALSE)
 
 train_x <- as.data.frame(predict(dmy, newdata = train_raw))
 test_x  <- as.data.frame(predict(dmy, newdata = test_raw))
@@ -191,11 +192,11 @@ print(confusionMatrix(pred_test, test[[var_objetivo]], positive = clase_positiva
 # ==============================================================================
 # 5. EXPORTACIÓN DE PREDICCIONES (COMPETICIÓN)
 # ==============================================================================
-comp_x <- as.data.frame(predict(dmy, newdata = df_test_comp %>% select(-ID)))
+comp_x <- as.data.frame(predict(dmy, newdata = df_test_comp_mice %>% select(-ID)))
 prob_comp <- predict(modelo_xgb, newdata = comp_x, type = "prob", na.action = na.pass)
 
 entrega_xgb <- data.frame(
-  ID = df_test_comp$ID,
+  ID = df_test_comp_mice$ID,
   divorced = prob_comp[[clase_positiva]]
 )
 
@@ -225,7 +226,9 @@ itrain_out <- createDataPartition(df_train_full_out[[var_objetivo]], p = 0.7, li
 train_raw_out <- df_train_full_out[itrain_out, ]
 test_raw_out  <- df_train_full_out[-itrain_out, ]
 
-dmy_out <- dummyVars(formula_x, data = train_raw_out, fullRank = FALSE)
+# Codificar variables categóricas a numéricas (One-Hot Encoding) solo sobre predictores
+predictores_out <- setdiff(names(train_raw_out), var_objetivo)
+dmy_out <- dummyVars(~ ., data = train_raw_out[, predictores_out, drop = FALSE], fullRank = FALSE)
 
 train_x_out <- as.data.frame(predict(dmy_out, newdata = train_raw_out))
 test_x_out  <- as.data.frame(predict(dmy_out, newdata = test_raw_out))
