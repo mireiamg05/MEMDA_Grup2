@@ -518,6 +518,15 @@ prediccions4 <- data.frame(ID=sin_outliers_test$ID, divorced=kknn_modelo2_test$p
 write_csv(prediccions4, here("output/KNN", "prediccions4_kknn_k_247_datos_sin_valores_mas_extremos.csv")) 
 ```
 
+Accuracy de train y test del modelo bueno
+```{r}
+acc_test  <- mean(fitted(kknn_modelo1) == test$divorced)
+acc_train <- mean(fitted(kknn_modelo1_train) == train$divorced)
+
+acc_train
+acc_test
+```
+
 
 
 # total_engineered_selected
